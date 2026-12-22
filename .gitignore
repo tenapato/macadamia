@@ -1,0 +1,35 @@
+# Game data and anything derived from it: never commit
+*.pkg
+*.sprx
+*.prx
+*.self
+*.sfo
+*.trp
+eboot*
+CUSA*/
+sce_sys/
+sce_module/
+boot-linked.bin
+content.bin
+/dumps/
+/aot/
+*.spv.cache
+shader-cache/
+
+# Signing keys
+*.keystore
+*.jks
+keystore.properties
+
+# Builds
+/build/
+/out/
+.gradle/
+.cxx/
+local.properties
+*.apk
+*.o
+*.so
+*.dylib
+
+.DS_Store
