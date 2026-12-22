@@ -89,6 +89,7 @@ public class HomeActivity extends BaseActivity {
         GridLayout grid = new GridLayout(this);
         grid.setClipChildren(false);
         page.setClipChildren(false);
+        page.setClipToPadding(false);
         grid.setColumnCount(Math.max(1, (getResources().getDisplayMetrics().widthPixels - dp(64) + gap) / (cell + gap)));
         for (Library.Game g : games) {
             GridLayout.LayoutParams p = new GridLayout.LayoutParams();
