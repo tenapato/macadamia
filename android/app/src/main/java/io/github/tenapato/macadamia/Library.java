@@ -104,8 +104,47 @@ final class Library {
             return null;
         }
         String id = sfo(sfo, "TITLE_ID"), title = sfo(sfo, "TITLE"), version = sfo(sfo, "APP_VER");
-        if (!id.matches("[A-Z]{4}[0-9]{5}")) return null;   // it names folders and preferences
+        if (!validId(id)) return null;
         return new Game(dir, id, title.isEmpty() ? id : title, version.replaceFirst("^0(?=[0-9])", ""), played(ctx).getLong(id, 0));
+    }
+
+    /** Title IDs name folders and preferences. */
+    static boolean validId(String id) {
+        return id.matches("[A-Z]{4}[0-9]{5}");
+    }
+
+    /** Puts an unpacked game into the library, in place of an older copy. */
+    static void install(Context ctx, File unpacked, String id) throws IOException {
+        File to = new File(folder(ctx), id), old = new File(unpacked.getParentFile(), id + ".old");
+        if (!folder(ctx).isDirectory() && !folder(ctx).mkdirs()) throw new IOException("The library folder cannot be made.");
+        if (to.exists() && !to.renameTo(old)) throw new IOException("The older copy of the game cannot be replaced.");
+        if (!unpacked.renameTo(to)) {
+            //noinspection ResultOfMethodCallIgnored
+            old.renameTo(to);
+            throw new IOException("The game cannot be moved into the library.");
+        }
+        delete(preparedDir(ctx, id));
+    }
+
+    /** Deletes a game's files. The saves are elsewhere (files/user) and stay. */
+    static boolean remove(Context ctx, Game game) {
+        delete(preparedDir(ctx, game.id));
+        played(ctx).edit().remove(game.id).apply();
+        return delete(game.dir);
+    }
+
+    static boolean delete(File f) {
+        File[] kids = Files.isSymbolicLink(f.toPath()) ? null : f.listFiles();
+        if (kids != null) for (File k : kids) delete(k);
+        return f.delete();
+    }
+
+    static long size(File f) {
+        File[] kids = f.listFiles();
+        if (kids == null) return f.length();
+        long n = 0;
+        for (File k : kids) n += size(k);
+        return n;
     }
 
     /** A text value of a param.sfo, "" when it is not there. */
@@ -152,8 +191,12 @@ final class Library {
 
     /** The folder with the linked image of a game. */
     static File preparedDir(Context ctx, Game game) {
+        return preparedDir(ctx, game.id);
+    }
+
+    private static File preparedDir(Context ctx, String id) {
         File ext = ctx.getExternalFilesDir(null);
-        return new File(new File(ext != null ? ext : ctx.getFilesDir(), "prepared"), game.id);
+        return new File(new File(ext != null ? ext : ctx.getFilesDir(), "prepared"), id);
     }
 
     /** Links the eboot and its modules into one image, unless that is done already. */

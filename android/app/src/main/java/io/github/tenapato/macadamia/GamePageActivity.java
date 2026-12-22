@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.tenapato.macadamia;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ShortcutManager;
 import android.graphics.Bitmap;
@@ -85,6 +86,7 @@ public class GamePageActivity extends BaseActivity {
         } else {
             pin.setVisibility(View.GONE);
         }
+        row.addView(button("Remove", v -> remove()));
         page.addView(row);
 
         ScrollView scroll = new ScrollView(this);
@@ -111,6 +113,28 @@ public class GamePageActivity extends BaseActivity {
 
     private String shadowsLabel() {
         return settings.bool("fx_shadows") ? "Sun shadows: on" : "Sun shadows: off (faster)";
+    }
+
+    private void remove() {
+        new Thread(() -> {
+            String size = Importer.gb(Library.size(game.dir));
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Remove " + game.title + "?")
+                        .setMessage("Its files are deleted from Macadamia, which frees " + size + ". The package you added it from and your saves stay.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Remove", (d, w) -> {
+                            play.setEnabled(false);
+                            new Thread(() -> {
+                                boolean gone = Library.remove(this, game);
+                                ShortcutActivity.disable(this, game);
+                                runOnUiThread(() -> {
+                                    Toast.makeText(this, gone ? "Removed" : "Some files could not be deleted", Toast.LENGTH_LONG).show();
+                                    finish();
+                                });
+                            }, "remove").start();
+                        }).show();
+            });
+        }, "size").start();
     }
 
     // ---- play -------------------------------------------------------------------------------------

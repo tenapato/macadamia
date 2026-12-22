@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.tenapato.macadamia;
 
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -14,8 +18,12 @@ import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -50,8 +58,89 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (Importer.job == null) Importer.cleanUp(this);
+        Importer.listener = this::importChanged;
+        importChanged();
         showLibrary();   // a game may have been added, or played
     }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Importer.listener = null;
+    }
+
+    // ---- adding a game ----------------------------------------------------------------------------
+
+    private static final int PICK_PKG = 1;
+    private ProgressBar bar;
+    private TextView progress;
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_PKG || result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        new Thread(() -> {
+            try {
+                Importer.Pkg pkg = Importer.inspect(this, uri);
+                runOnUiThread(() -> { if (!isFinishing()) confirm(pkg, uri); });
+            } catch (IOException e) {
+                runOnUiThread(() -> { if (!isFinishing()) showText("This file cannot be added", e.getMessage()); });
+            }
+        }, "inspect").start();
+    }
+
+    private void confirm(Importer.Pkg pkg, Uri uri) {
+        String question = "Version " + pkg.version + ", " + pkg.id + ". It takes about " + Importer.gb(pkg.size) + " and a minute or more.";
+        if (Library.game(this, pkg.id) != null) question += "\n\nThis game is in your library already: the copy there is replaced. Your saves stay.";
+        if (!Arrays.asList(GameLocator.SERIALS).contains(pkg.id)) question += "\n\nMacadamia cannot run this game yet.";
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Add " + pkg.title + "?").setMessage(question)
+                .setIcon(pkg.cover == null ? null : new BitmapDrawable(getResources(), pkg.cover))
+                .setNegativeButton("Cancel", null).setPositiveButton("Add", (d, w) -> {
+                    Importer.start(this, pkg, uri);
+                    showLibrary();
+                }).show();
+    }
+
+    private View importing() {
+        LinearLayout holder = column();
+        LinearLayout card = card(holder, "Adding " + Importer.job.pkg.title);
+        progress = text("", 15, DIM, false);
+        card.addView(progress);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        card.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(button("Cancel", v -> {
+            v.setEnabled(false);
+            Importer.cancel();
+        }));
+        updateProgress();
+        return holder;
+    }
+
+    private void updateProgress() {
+        Importer.Job j = Importer.job;
+        bar.setIndeterminate(j.total == 0);
+        bar.setProgress(j.percent());
+        progress.setText(j.total == 0 ? "Reading the package…" : j.percent() + " %, " + Importer.gb(j.done) + " of " + Importer.gb(j.total) + ". You can leave the app.");
+    }
+
+    private void importChanged() {
+        Importer.Job j = Importer.job;
+        if (j == null) return;
+        if (!j.finished) {
+            if (bar != null) updateProgress();
+            return;
+        }
+        Importer.job = null;
+        bar = null;
+        showLibrary();
+        if (j.error != null) showText("The game was not added", j.error);
+        else if (!j.cancelled) Toast.makeText(this, j.pkg.title + " is in your library", Toast.LENGTH_LONG).show();
+    }
+
+    // ---- the library ------------------------------------------------------------------------------
 
     private void start(Intent intent) {
         if (intent.getBooleanExtra("checks", false)) {
@@ -71,18 +160,25 @@ public class HomeActivity extends BaseActivity {
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(text("Macadamia", 30, TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        View add = button("Add game", v -> startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_PKG));
+        add.setEnabled(Importer.job == null || Importer.job.finished);
         View settings = button("Settings", v -> startActivity(new Intent(this, SettingsActivity.class)));
         LinearLayout.LayoutParams plain = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams spaced = new LinearLayout.LayoutParams(plain);
+        spaced.rightMargin = dp(12);
+        top.addView(add, spaced);
         top.addView(settings, plain);
         page.addView(top);
+        if (Importer.job != null && !Importer.job.finished) page.addView(importing());
 
         List<Library.Game> games = Library.games(this);
         if (games.isEmpty()) {
             LinearLayout empty = card(page, "No games yet");
-            empty.addView(text("Copy the folder of your own unpacked game (the one with eboot.bin and sce_sys) into this folder, and it appears here:\n\n"
-                    + Library.folder(this) + "\n\nUninstalling Macadamia deletes that folder.", 15, DIM, false));
+            empty.addView(text("Press Add game and pick the package (.pkg) of a game that you dumped from your own PS4. Macadamia unpacks it here, on the device.\n\n"
+                    + "Uninstalling Macadamia deletes the games in its library.", 15, DIM, false));
             show(page);
-            settings.requestFocus();
+            add.requestFocus();
             return;
         }
         int cell = dp(176), gap = dp(16);

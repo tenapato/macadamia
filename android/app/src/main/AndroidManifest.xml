@@ -9,6 +9,10 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Importer: unpacking a game goes on when the player leaves the app. (Its notification needs a permission since Android 13 that is not worth
+         a question: the library shows the progress.) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:label="Macadamia"
@@ -48,6 +52,8 @@
             android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode" />
+
+        <service android:name=".Importer" android:exported="false" android:foregroundServiceType="dataSync" />
 
         <!-- The game (or the checks) in its own process: closing it frees all of its memory and the next start is clean.
              Not singleInstance, unlike the upstream: HomeActivity waits for its result. -->

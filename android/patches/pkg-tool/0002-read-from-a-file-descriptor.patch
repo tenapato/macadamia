@@ -1,0 +1,68 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+macadamia: the path "fd:<n>" is the open file descriptor n. The tool opens the package once per file it unpacks, never twice at a time, so
+duplicates that share the position will do.
+
+--- a/src/common/io_file.cpp
++++ b/src/common/io_file.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <cstdlib>
+ #include <vector>
+ 
+ #include "common/alignment.h"
+@@ -14,6 +15,7 @@
+ #include <share.h>
+ #include <windows.h>
+ #else
++#include <sys/stat.h>
+ #include <unistd.h>
+ #endif
+ 
+@@ -186,7 +188,13 @@ int IOFile::Open(const fs::path& path, FileAccessMode mode, FileType type, FileS
+         result = _wfopen_s(&file, path.c_str(), AccessModeToWStr(mode, type));
+     }
+ #else
+-    file = std::fopen(path.c_str(), AccessModeToStr(mode, type));
++    if (path.native().rfind("fd:", 0) == 0) {
++        const int fd = dup(std::atoi(path.c_str() + 3));
++        file = fd < 0 ? nullptr : fdopen(fd, "rb");
++        if (file) std::fseek(file, 0, SEEK_SET);
++    } else {
++        file = std::fopen(path.c_str(), AccessModeToStr(mode, type));
++    }
+     result = errno;
+ #endif
+ 
+@@ -354,6 +362,10 @@ u64 IOFile::GetSize() const {
+ 
+     std::error_code ec;
+ 
++    if (file_path.native().rfind("fd:", 0) == 0) {
++        struct stat st {};
++        return fstat(fileno(file), &st) == 0 ? static_cast<u64>(st.st_size) : 0;
++    }
+     const auto file_size = fs::file_size(file_path, ec);
+ 
+     if (ec) {
+--- a/src/pkg_tool/lib.cpp
++++ b/src/pkg_tool/lib.cpp
+@@ -6,7 +6,7 @@
+ #include <vector>
+ 
+ std::optional<std::string> ReadPkgMetadata(const std::filesystem::path& pkg_path, PkgMetadata& out) {
+-    if (!std::filesystem::exists(pkg_path)) {
++    if (pkg_path.native().rfind("fd:", 0) != 0 && !std::filesystem::exists(pkg_path)) {
+         return std::string("PKG file does not exist: ") + pkg_path.string();
+     }
+     PKG pkg;
+@@ -25,7 +25,7 @@ std::optional<std::string> ExtractPkg(const std::filesystem::path& pkg_path,
+                                       const std::filesystem::path& out_dir,
+                                       const std::vector<int>& indices,
+                                       const ProgressCallback& progress_cb) {
+-    if (!std::filesystem::exists(pkg_path)) {
++    if (pkg_path.native().rfind("fd:", 0) != 0 && !std::filesystem::exists(pkg_path)) {
+         return std::string("PKG file does not exist: ") + pkg_path.string();
+     }
+ 

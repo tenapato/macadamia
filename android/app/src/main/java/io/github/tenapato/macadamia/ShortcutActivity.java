@@ -52,6 +52,12 @@ public class ShortcutActivity extends Activity {
         return new ShortcutInfo.Builder(ctx, "game-" + game.id).setShortLabel(name).setLongLabel(name).setIcon(icon(ctx, game)).setIntent(open).build();
     }
 
+    /** The icon of a game that was removed says so. It works again when the game is back (refresh). */
+    static void disable(Context ctx, Library.Game game) {
+        ShortcutManager manager = ctx.getSystemService(ShortcutManager.class);
+        if (manager != null) manager.disableShortcuts(List.of("game-" + game.id), "This game was removed from Macadamia");
+    }
+
     /** Brings the icons that are on the home screen already up to date with this version of the app. */
     static void refresh(Context ctx) {
         ShortcutManager manager = ctx.getSystemService(ShortcutManager.class);
@@ -59,7 +65,9 @@ public class ShortcutActivity extends Activity {
         List<ShortcutInfo> update = new ArrayList<>();
         for (ShortcutInfo s : manager.getPinnedShortcuts()) {
             Library.Game game = Library.game(ctx, s.getId().replaceFirst("^game-", ""));
-            if (game != null) update.add(shortcut(ctx, game));
+            if (game == null) continue;
+            if (!s.isEnabled()) manager.enableShortcuts(List.of(s.getId()));
+            update.add(shortcut(ctx, game));
         }
         if (!update.isEmpty()) manager.updateShortcuts(update);
     }
