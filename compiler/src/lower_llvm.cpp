@@ -492,7 +492,7 @@ void Lower::fillAll() {
 // Flags stay as they were (the callback cannot change them): they are put into the allocas before the test, so the jump path
 // continues from there, while the fall-through path goes on with the lazy flag descriptor.
 void Lower::emitHookSite(const HookSite& hs) {
-  closeFloatRun();   // the callback may load anything
+  closeLoads();   // the callback may load anything
   materialize();
   Value* slotAddr;
   if (m.O.stableHookRefs) {
@@ -659,7 +659,7 @@ void Lower::trapUnsupported(Ref node, IR::IROp_Header* op) {
 }
 
 bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
-  if (runOpen && endsFloatRun(node, op)) closeFloatRun();
+  if (tso == TsoLevel::Full) vectorState(node, op);
   switch (op->Op) {
   case IR::OP_BEGINBLOCK: case IR::OP_ENDBLOCK: case IR::OP_CODEBLOCK: case IR::OP_IRHEADER: case IR::OP_DUMMY:
   case IR::OP_INVALIDATEFLAGS: case IR::OP_INLINECONSTANT: case IR::OP_INLINEENTRYPOINTOFFSET:
@@ -687,7 +687,9 @@ bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
   }
   case IR::OP_JUMP: {
     materialize();
-    B.CreateBr(runEdge(op->C<IR::IROp_Jump>()->TargetBlock.ID().Value));
+    const uint32_t to = op->C<IR::IROp_Jump>()->TargetBlock.ID().Value;
+    if (const unsigned kinds = edgeBarrier(to)) barrier(B, kinds);
+    B.CreateBr(bbOf[to]);
     return true;
   }
   case IR::OP_CONDJUMP: {
@@ -710,9 +712,10 @@ bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
     }
     materialize();
     const uint32_t to[2] = {o->TrueBlock.ID().Value, o->FalseBlock.ID().Value};
-    if (!startsInRun.count(to[0]) && !startsInRun.count(to[1])) closeFloatRun();
-    auto* taken = runEdge(to[0]);
-    B.CreateCondBr(c, taken, runEdge(to[1]));
+    unsigned kinds[2] = {edgeBarrier(to[0]), edgeBarrier(to[1])};
+    if (kinds[0] == kinds[1] && kinds[0]) { barrier(B, kinds[0]); kinds[0] = kinds[1] = 0; }
+    auto* taken = barrierEdge(to[0], kinds[0]);
+    B.CreateCondBr(c, taken, barrierEdge(to[1], kinds[1]));
     return true;
   }
   case IR::OP_EXITFUNCTION: emitExit(node, op->C<IR::IROp_ExitFunction>()); return true;
@@ -929,6 +932,45 @@ void Lower::run() {
     for (uint32_t id : order) if (!index.count(id)) strong(id);
   }
 
+  if (tso == TsoLevel::Full && (vectorOrder = m.O.vectorOrder)) {
+    // Block facts for the vector barriers (lower_ops.cpp, "vector accesses"): what the first operations of each block are, then two fixpoints.
+    std::set<uint32_t> closed, armedOut, passes, calls;   // loads do not matter past the block; armed at its end whatever the start; no store event
+    for (uint32_t id : post) {
+      bool loadSeen = false, storeSeen = false, armed = false;
+      for (auto [Node, op] : IR.GetCode(blocks[id].node)) {
+        const Vec k = vecKind(op);
+        const bool inUnit = k == Vec::Exit && swCases.count(IR.GetID(Node).Value) && !swCases[IR.GetID(Node).Value].empty();
+        if (!loadSeen && k == Vec::Load) vecLoadFirst.insert(id);
+        if (!loadSeen && (k == Vec::OrdLoad || k == Vec::Atomic || (k == Vec::Exit && vectorOrder == 2))) loadsMatter.insert(id);
+        if (!loadSeen && (k == Vec::Fence || k == Vec::FenceLoad || (k == Vec::Exit && !inUnit))) closed.insert(id);
+        loadSeen |= k != Vec::None && k != Vec::Store && k != Vec::OrdStore;
+        if (!storeSeen && k == Vec::Store) vecStoreFirst.insert(id);
+        if (k == Vec::Store || k == Vec::OrdStore || k == Vec::Atomic || k == Vec::Fence) { storeSeen = true; armed = k == Vec::OrdStore || k == Vec::Atomic; }
+        if (k == Vec::Exit && !inUnit) calls.insert(id);
+      }
+      if (armed) armedOut.insert(id);
+      if (!storeSeen) passes.insert(id);
+    }
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (auto it = post.rbegin(); it != post.rend(); ++it) {
+        // (a block that loads a vector first stops the search: the barrier behind its loads is behind the earlier ones too)
+        if (loadsMatter.count(*it) || vecLoadFirst.count(*it) || closed.count(*it) || calls.count(*it)) continue;
+        for (uint32_t s : blocks[*it].succ) if (loadsMatter.count(s)) { loadsMatter.insert(*it); changed = true; break; }
+      }
+    }
+    if (vectorOrder == 2) {   // what the caller or the callee stored is not known
+      armedIn.insert(order[0]);
+      for (uint32_t id : calls) for (uint32_t s : blocks[id].succ) armedIn.insert(s);
+    }
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (uint32_t id : post) {
+        if (calls.count(id) || !(armedOut.count(id) || (passes.count(id) && armedIn.count(id)))) continue;
+        for (uint32_t s : blocks[id].succ) if (!vecStoreFirst.count(s) && armedIn.insert(s).second) changed = true;
+      }
+    }
+  }
   if (tso == TsoLevel::Full && m.O.floatRuns)
     for (uint32_t id : post) { const auto& sc = blocks[id].succ; findFloatRuns(id, blocks[id].node, std::find(sc.begin(), sc.end(), id) != sc.end()); }
 
@@ -941,6 +983,8 @@ void Lower::run() {
     ++curRegion;
     dirty = dirtyIn[id];
     runOpen = startsInRun.count(id) != 0;   // (it may be entered with a run open; if not, the run that starts here opens one anyway)
+    vecOpen = false;                        // (open only on the way into a block that loads a vector first: that opens it again)
+    storeArmed = armedIn.count(id) != 0;
     for (auto [Node, op] : IR.GetCode(blocks[id].node)) {
       if (terminated()) break;
       // Multi-output ops write their handle nodes through allocas.

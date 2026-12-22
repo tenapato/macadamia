@@ -36,6 +36,17 @@ NOINLINE static u64 simd(void) {   // the same with vector instructions
   for (int r = 0; r < 400; ++r) { for (int i = 0; i < 4; ++i) worldV[0][i] = poseV[r & 63][i]; for (int n = 1; n < 64; ++n) multiply4(worldV[n], worldV[(n - 1) / 2], poseV[n]); }
   u64 h = 6; for (int i = 0; i < 16; ++i) h = mix(h, bitsf(worldV[63][i / 4][i % 4])); return h;
 }
+static V4 skinned[1024], vertices[1024]; static u32 bone[1024];
+NOINLINE static void skin(V4* out, const V4* in, const u32* which, V4 (*m)[4], long n) {   // an integer load, vector loads and a vector store in each step
+  for (long i = 0; i < n; ++i) { const V4* b = m[which[i]]; const V4 v = in[i];
+    out[i] = __builtin_shufflevector(v, v, 0, 0, 0, 0) * b[0] + __builtin_shufflevector(v, v, 1, 1, 1, 1) * b[1] + __builtin_shufflevector(v, v, 2, 2, 2, 2) * b[2] + b[3]; }
+}
+NOINLINE static u64 skinning(void) {
+  for (int n = 0; n < 64; ++n) for (int i = 0; i < 16; ++i) poseV[n][i / 4][i % 4] = (i % 5 == 0) + (float)(int)(next() & 1023) * 0x1p-14f;
+  for (int i = 0; i < 1024; ++i) { bone[i] = next() & 63; for (int k = 0; k < 4; ++k) vertices[i][k] = (float)(int)(next() & 1023); }
+  for (int r = 0; r < 60; ++r) skin(skinned, vertices, bone, poseV, 1024);
+  u64 h = 7; for (int i = 0; i < 1024; i += 13) h = mix(h, bitsf(skinned[i][i & 3])); return h;
+}
 static int less_u32(const void* a, const void* b) { return *(const u32*)a < *(const u32*)b; }
 static u32 items[20000];
 NOINLINE static void sort(u32* a, long n, int (*less)(const void*, const void*)) {   // indirect calls
@@ -56,4 +67,4 @@ NOINLINE static u64 audio(void) {   // plain array loops: vector loads and store
 }
 #define BENCH(name) do { u64 best = ~0ull, v = 0; for (int i = 0; i < 25; ++i) { rng = 0x9e3779b97f4a7c15ull; const u64 t = host_clock(); v = name(); \
   const u64 d = host_clock() - t; if (d < best) best = d; } host_report(#name, v); host_report("ns_" #name, best); } while (0)
-EXPORT void _start(void) { BENCH(lists); BENCH(matrices); BENCH(simd); BENCH(sorting); BENCH(hashing); for (int i = 0; i < 8192; ++i) mixed[i] = 0; BENCH(audio); }
+EXPORT void _start(void) { BENCH(lists); BENCH(matrices); BENCH(simd); BENCH(skinning); BENCH(sorting); BENCH(hashing); for (int i = 0; i < 8192; ++i) mixed[i] = 0; BENCH(audio); }

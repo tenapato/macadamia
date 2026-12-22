@@ -85,31 +85,91 @@ void Lower::findFloatRuns(uint32_t block, Ref blockNode, bool selfLoop) {
   using namespace IR;
   std::vector<uint32_t> run;
   bool first = true;                       // no operation that ends a run so far
+  bool vectors = false, paid = false;      // vector loads in the run; an operation that needs the barrier behind them ends it
   auto close = [&](bool whole) {
-    if (run.size() >= (whole && selfLoop ? 4u : 16u)) {   // (a loop of one block has the barrier behind the loop)
+    if (run.size() >= (paid ? 1u : whole && selfLoop ? 4u : 16u)) {   // (a loop of one block has the barrier behind the loop)
       floatRun.insert(run.begin(), run.end());
       if (first) startsInRun.insert(block);
     }
-    run.clear(); first = false;
+    run.clear(); first = vectors = paid = false;
   };
   for (auto [Node, op] : IR.GetCode(blockNode)) {
     const unsigned size = static_cast<unsigned>(op->Size);
     if (op->Op == OP_LOADMEMTSO && op->C<IROp_LoadMemTSO>()->Class == RegClass::FPR && (size == 4 || size == 8)) run.push_back(IR.GetID(Node).Value);
-    else if (endsFloatRun(Node, op)) close(false);
+    else if (endsFloatRun(Node, op)) {
+      const Vec k = vectorOrder ? vecKind(op) : Vec::None;
+      paid = vectors && (k == Vec::OrdLoad || k == Vec::Atomic);
+      close(false);
+    } else if (vectorOrder && vecKind(op) == Vec::Load) vectors = true;
   }
   close(first);
 }
-void Lower::closeFloatRun() {
-  if (runOpen) tsoFence(false);
-  runOpen = false;
+
+// ---- vector accesses
+// 16-byte vectors have no acquire or release form either, and two ordered halves could tear a value that x86 (with AVX) reads and writes in one piece.
+// So they stay `ldr q` / `str q`, and barriers keep them in order with the ordered accesses around them:
+//   - `dmb ishld` between a vector load and the next integer load or atomic. (An ordered store after it is a release: behind it by itself.)
+//   - `dmb ishst` between an ordered store and the next vector store. (A vector store after an ordered load is behind it by itself: that is an acquire.)
+// Given up, as in a float run: the order of vector accesses among themselves, and of scalar float loads and vector loads, with no integer access between.
+// A barrier is placed on the way into or out of a loop, not in it, when the loop has nothing but vector accesses.
+Lower::Vec Lower::vecKind(const IR::IROp_Header* op) const {
+  using namespace IR;
+  const unsigned size = static_cast<unsigned>(op->Size);
+  switch (op->Op) {
+  case OP_LOADMEMTSO: return op->C<IROp_LoadMemTSO>()->Class != RegClass::FPR ? Vec::OrdLoad : size == 16 ? Vec::Load : Vec::None;
+  case OP_STOREMEMTSO: return op->C<IROp_StoreMemTSO>()->Class == RegClass::FPR && size == 16 ? Vec::Store : Vec::OrdStore;
+  case OP_VLOADVECTORELEMENT: case OP_VBROADCASTFROMMEM: return Vec::Load;
+  case OP_VSTOREVECTORELEMENT: return Vec::Store;
+  case OP_MEMCPY: case OP_MEMSET: return Vec::Fence;   // (between two full barriers of their own)
+  case OP_FENCE: return op->C<IROp_Fence>()->Fence == FenceType::Load ? Vec::FenceLoad : op->C<IROp_Fence>()->Fence == FenceType::Inst ? Vec::None : Vec::Fence;
+  case OP_EXITFUNCTION: case OP_BREAK: return Vec::Exit;
+  case OP_SYSCALL: case OP_THUNK: return Vec::Atomic;
+  case OP_CAS: case OP_CASPAIR: case OP_ATOMICSWAP: case OP_ATOMICFETCHADD: case OP_ATOMICFETCHSUB: case OP_ATOMICFETCHAND: case OP_ATOMICFETCHCLR:
+  case OP_ATOMICFETCHOR: case OP_ATOMICFETCHXOR: case OP_ATOMICFETCHNEG: return Vec::Atomic;
+  default: return Vec::None;
+  }
 }
-BasicBlock* Lower::runEdge(uint32_t to) {
-  if (!runOpen || startsInRun.count(to)) return bbOf[to];
-  auto* bb = newBB("runend");
-  IRBuilder<> eb(bb);
-  eb.CreateFence(AtomicOrdering::Acquire);
-  eb.CreateBr(bbOf[to]);
+void Lower::vectorState(Ref node, const IR::IROp_Header* op) {
+  if (runOpen && endsFloatRun(node, op)) closeLoads();
+  if (!vectorOrder) return;
+  switch (vecKind(op)) {
+  case Vec::None: break;
+  case Vec::Load: vecOpen = true; break;
+  case Vec::Store: if (storeArmed) barrier(B, StoreBarrier); storeArmed = false; break;
+  case Vec::OrdLoad: if (vecOpen) closeLoads(); break;
+  case Vec::OrdStore: storeArmed = true; break;
+  case Vec::Atomic: if (vecOpen) closeLoads(); storeArmed = true; break;
+  case Vec::Fence: vecOpen = storeArmed = false; break;
+  case Vec::FenceLoad: vecOpen = false; break;
+  case Vec::Exit: {
+    unsigned kinds = 0;   // a jump table stays in the unit
+    if (auto sw = swCases.find(IR.GetID(node).Value); sw != swCases.end()) for (auto& c : sw->second) kinds |= edgeBarrier(c.second);
+    if (vecOpen && vectorOrder == 2) kinds |= LoadBarrier;
+    if (kinds) barrier(B, kinds);
+    vecOpen = false; break;
+  }
+  }
+}
+void Lower::barrier(IRBuilder<>& b, unsigned kinds) {
+  if (kinds == LoadBarrier) b.CreateFence(AtomicOrdering::Acquire);                                                               // dmb ishld
+  else if (kinds == StoreBarrier && m.O.aarch64) b.CreateIntrinsic(Intrinsic::aarch64_dmb, {}, {c32(10)});                         // dmb ishst
+  else b.CreateFence(AtomicOrdering::SequentiallyConsistent);
   ++res->tsoFences;
+}
+void Lower::closeLoads() {
+  if (runOpen || vecOpen) barrier(B, LoadBarrier);
+  runOpen = vecOpen = false;
+}
+unsigned Lower::edgeBarrier(uint32_t to) {
+  const bool loads = (runOpen && !startsInRun.count(to)) || (vecOpen && !vecLoadFirst.count(to) && loadsMatter.count(to));
+  return (loads ? LoadBarrier : 0) | (storeArmed && vecStoreFirst.count(to) ? StoreBarrier : 0);
+}
+BasicBlock* Lower::barrierEdge(uint32_t to, unsigned kinds) {
+  if (!kinds) return bbOf[to];
+  auto* bb = newBB("order");
+  IRBuilder<> eb(bb);
+  barrier(eb, kinds);
+  eb.CreateBr(bbOf[to]);
   return bb;
 }
 
@@ -117,7 +177,7 @@ BasicBlock* Lower::runEdge(uint32_t to) {
 // address that is not (without LSE2: any unaligned one; with it: one that crosses 16 bytes). So the address is tested first; the unaligned
 // path is FEX's half barrier, a plain load followed by `dmb ishld`.
 Value* Lower::loadOrdered(Value* addr, unsigned bytes, MemOrd ord) {
-  if (ord == MemOrd::Ordered) closeFloatRun();
+  if (ord == MemOrd::Ordered && runOpen) closeLoads();
   Value* p = B.CreateIntToPtr(addr, Ptr);
   auto* ty = iN(bytes * 8);
   auto atomicLoad = [&](Type* t, Value* ptr, unsigned al, AtomicOrdering o) {

@@ -40,6 +40,9 @@ struct LowerOptions {
   std::string defPrefix;                        // prefix of the functions defined here ("bbr_" when empty); variants use "bbrv<k>_"
   const HookSites* hookSites = nullptr;         // native hook sites (every unit that holds the instruction gets the slot test)
   // Memory ordering (LiftOptions::tso; the level itself comes with each unit, UnitMeta::tso):
+  // Full: how far 16-byte vector accesses (and the single elements vector instructions load and store) are kept in order with the ordered ones, by barriers:
+  // 0 not at all; 1 inside a unit; 2 across calls and returns too.
+  int vectorOrder = 1;
   bool floatRuns = true;                        // Full: a long run of scalar float loads is loaded plainly, with one barrier before the next access that must
                                                 // stay behind it (findFloatRuns). false: every float load is an ordered one
   bool tsoAlignCheck = true;                    // an ordered access of 2, 4 or 8 bytes tests its address first; unaligned: a plain access with a barrier (the FEX half

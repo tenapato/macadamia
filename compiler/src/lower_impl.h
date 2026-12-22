@@ -92,6 +92,13 @@ struct Lower {
   std::set<uint32_t> floatRun;              // node ids of the float loads that are in a float run
   std::set<uint32_t> startsInRun;           // blocks whose first ordered loads are a float run: a run may go on from the block before
   bool runOpen = false;                     // plain float loads were emitted and no barrier since
+  int vectorOrder = 0;                      // LowerOptions::vectorOrder, 0 below Full and in Paranoid
+  bool vecOpen = false;                     // plain vector loads were emitted and no barrier since
+  bool storeArmed = false;                  // an ordered store was emitted and no barrier since: a vector store must not pass it
+  std::set<uint32_t> vecLoadFirst;          // blocks that load a vector before anything that must stay behind vector loads
+  std::set<uint32_t> loadsMatter;           // blocks from whose start such an operation is reached without a barrier or (level 1) a call or exit
+  std::set<uint32_t> vecStoreFirst;         // blocks that store a vector before any other ordered store
+  std::set<uint32_t> armedIn;               // blocks that may be entered with storeArmed
   uint32_t curBlock = ~0u;                  // the IR block being emitted
   uint64_t dirty = 0;                       // static registers (bit g: GPR g, bit 18+x: XMM x) that differ from the context
   std::unordered_map<uint32_t, uint64_t> dirtyIn; // per block, from the dataflow in run()
@@ -151,8 +158,15 @@ struct Lower {
   void prologue();
   bool endsFloatRun(Ref node, const IR::IROp_Header* op) const;   // this operation must stay behind earlier loads
   void findFloatRuns(uint32_t block, Ref blockNode, bool selfLoop);
-  void closeFloatRun();                   // the barrier, when a run is open
-  llvm::BasicBlock* runEdge(uint32_t to); // where a branch to the block goes: through a barrier, unless the run goes on there
+  void closeLoads();                      // the barrier, when plain loads are open
+  enum : unsigned { LoadBarrier = 1, StoreBarrier = 2 };
+  void barrier(llvm::IRBuilder<>& b, unsigned kinds);
+  unsigned edgeBarrier(uint32_t to);      // what a branch to the block needs in the current state
+  llvm::BasicBlock* barrierEdge(uint32_t to, unsigned kinds); // where the branch goes: to the block, or to its barrier
+  // What an operation is to the order of vector accesses.
+  enum class Vec : uint8_t { None, Load, Store, OrdLoad, OrdStore, Atomic, Fence, FenceLoad, Exit };
+  Vec vecKind(const IR::IROp_Header* op) const;
+  void vectorState(Ref node, const IR::IROp_Header* op);   // before an operation is lowered: its barriers, and the state after it
   void flagsInit();
   void spill(bool flags);                 // store the dirty registers (and the flags when asked)
   void fill();

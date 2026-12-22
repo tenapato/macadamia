@@ -711,7 +711,7 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
   lo.resumeEntries = opt.resumeEntries;
   lo.isKnownUnit = [&starts](uint64_t v) { return std::binary_search(starts.begin(), starts.end(), v); };
   lo.dirtyCheck = opt.dirtyCheck;
-  lo.tsoAlignCheck = opt.tsoAlignCheck; lo.floatRuns = opt.floatRuns;
+  lo.tsoAlignCheck = opt.tsoAlignCheck; lo.floatRuns = opt.floatRuns; lo.vectorOrder = opt.vectorOrder;
   lo.lockDmb = opt.lockDmb;
   if (!hookSites.empty()) lo.hookSites = &hookSites;
   lo.stableHookRefs = true; // a unit names a site by its address, not by its place in the catalog (delta rebuild: the table object defines the symbols)
@@ -738,7 +738,7 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     h.u64(opt.storeFlagsAtCalls | opt.calleeSaved << 1 | opt.dirtyCheck << 2 | opt.resumeEntries << 3); h.u64((uint64_t)opt.granular);
     // Memory ordering: the levels are per function and go into the shard keys below, so a changed range file only rebuilds the shards it touches. A build
     // that is Off everywhere keeps the key it had before the levels existed.
-    if (!liftOpt.tsoAllOff() || opt.lockDmb || opt.target.rcpcImmo) { h.str("tso"); h.u64(opt.tsoAlignCheck | opt.lockDmb << 1 | opt.target.rcpcImmo << 2 | !liftOpt.tsoAllOff() << 3 | opt.floatRuns << 4); }
+    if (!liftOpt.tsoAllOff() || opt.lockDmb || opt.target.rcpcImmo) { h.str("tso"); h.u64(opt.tsoAlignCheck | opt.lockDmb << 1 | opt.target.rcpcImmo << 2 | !liftOpt.tsoAllOff() << 3 | opt.floatRuns << 4 | opt.vectorOrder << 5); }
     h.u64(liftOpt.multiblock | 0 << 1 | liftOpt.gapUnits << 2 | liftOpt.switchTables << 3 | liftOpt.passes << 4 | liftOpt.validate << 5 | liftOpt.granularAll << 6); h.str(liftOpt.host); h.u64(liftOpt.maxInst);
     h.u64(starts.size()); for (uint64_t v : starts) h.u64(v);
     h.u64(granular.size()); for (uint64_t v : granular) h.u64(v);

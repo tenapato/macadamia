@@ -122,6 +122,31 @@ static void snapshots(u64 id) {
   }
 }
 
+// The same with 16-byte vectors, which the recompiler loads and stores plainly: here the writer needs a barrier too (its first vector store must stay
+// behind the odd number).
+typedef u32 V4 __attribute__((vector_size(16)));
+static struct { volatile u64 seq; char pad0[120]; volatile V4 v[8]; char pad1[128]; } vectorBox __attribute__((aligned(128)));
+static volatile u64 vectorDone; static u64 vectorTorn;
+#define V1(k) { d |= vectorBox.v[k] ^ want; }
+static void vector_snapshots(u64 id) {
+  if (id == 0) {
+    for (u32 i = 1; !vectorDone; ++i) {
+      const V4 x = {i, i, i, i}; const u64 even = (u64)i << 1;
+      vectorBox.seq = even - 1; vectorBox.v[7] = x; vectorBox.v[6] = x; vectorBox.v[5] = x; vectorBox.v[4] = x; vectorBox.v[3] = x; vectorBox.v[2] = x; vectorBox.v[1] = x; vectorBox.v[0] = x;
+      vectorBox.seq = even; for (u64 w = 32 + (i & 127); w; --w) __builtin_ia32_pause();
+    }
+  } else {
+    u64 bad = 0, taken = 0;
+    while (taken < 300000) {
+      const u64 s = vectorBox.seq; const u32 n = (u32)(s >> 1); const V4 want = {n, n, n, n}; V4 d = {0, 0, 0, 0};
+      V1(0) V1(1) V1(2) V1(3) V1(4) V1(5) V1(6) V1(7)
+      if (vectorBox.seq != s || s & 1) continue;
+      ++taken; bad += (d[0] | d[1] | d[2] | d[3]) != 0;
+    }
+    vectorTorn = bad; vectorDone = 1;
+  }
+}
+
 EXPORT void _start(void) {
   static const char words[] = "macadamia: a tough nut to crack";
   host_report("module_call", kit_hash(words, sizeof words)); host_report("module_callback", calls_kit(1234567));
@@ -132,4 +157,5 @@ EXPORT void _start(void) {
   host_report("threads_counter", counter); host_report("threads_guarded", guarded); host_report_mem("threads_slots", slots, sizeof slots);
   host_threads(messages, 2); host_report("order_stale_reads", stale);
   host_threads(snapshots, 2); host_report("order_torn_reads", torn);
+  host_threads(vector_snapshots, 2); host_report("order_torn_vectors", vectorTorn);
 }

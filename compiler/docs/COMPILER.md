@@ -127,7 +127,7 @@ so it may hoist, forward, reorder or drop them. The level says how guest memory 
 |---|---|---|---|---|
 | `off` | plain `ldr`/`str` | plain | plain | plain |
 | `mono` | monotonic atomics: still `ldr`/`str`, kept and kept in order by the compiler | plain | plain | plain |
-| `full` (default) | acquire / release: `ldapr` / `stlr` | plain | plain | `dmb ish` before and after |
+| `full` (default) | acquire / release: `ldapr` / `stlr` | plain (vector elements: as 16-byte vectors) | plain, with barriers | `dmb ish` before and after |
 | `paranoid` | as `full` | as `full` | two ordered 8-byte halves | as `full` |
 
 - A function above `off` is lifted with FEX's forced TSO ops (`LoadMemTSO`/`StoreMemTSO` for every operand that is not RSP-based, which is FEX's
@@ -142,6 +142,14 @@ so it may hoist, forward, reorder or drop them. The level says how guest memory 
   Cortex-X3. So 16 or more scalar float loads with no other ordered load, atomic, call or exit between them (4 or more when they are a loop of one
   block) are loaded with `ldr s`, and one `dmb ishld` follows the run. The run stays behind what precedes it and before what follows it; only the
   order of the float loads of one run among themselves is given up. `order_torn_reads` in `tests/recomp` tests the barrier.
+- **Vector accesses** (`full`; `--vector-order=off|unit|all`). They stay `ldr q` / `str q`: two ordered halves could tear a value that x86 reads in one
+  piece. A `dmb ishld` stands between a vector load and the next integer load or atomic, a `dmb ishst` between an ordered store and the next vector
+  store, outside loops that hold only vector accesses. Without them the AYN Thor read torn data in 8 to 24 % of the snapshots of a sequence lock
+  (`order_torn_vectors` in `tests/recomp`).
+  - Not kept: the order of vector accesses among themselves, and with `unit` (the default) the order across a call or return, such as a sequence
+    lock whose vector copy is a function of its own. `all` keeps that too.
+  - Cost on the Thor's Cortex-X3: none for a vector matrix multiply and array loops with `unit`, 85 % for the multiply with `all`. A skinning loop
+    (an integer load, vector loads and a vector store in each step) takes 0.25 ms instead of 0.09 ms with either.
 - Target features: `+rcpc` in every build (an acquire load is `ldapr`, not the much stronger `ldar`). `--host armv9`, or `+rcpc-immo` appended to
   a profile (`--host armv8.4+rcpc-immo`), adds `+rcpc-immo`: `ldapur`/`stlur` take an offset and save an `add`. Only for a target that has
   them; they are undefined on a Cortex-A76 (Galaxy S10). **Do not use it on the AYN Thor**: it has them, but on its Cortex-X3 `ldapur` near an

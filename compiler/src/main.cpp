@@ -59,6 +59,8 @@ static void usage() {
         "                       paranoid: full plus the stack, x87 and vector accesses (an oracle build, slow)\n"
         "  --tso-ranges <file>  per-function levels: lines `[miss] +<hex>[-+<hex>] [off|mono|full|paranoid]` (no word: full; '#' comments). An address names\n"
         "                       the function holding it, a range the functions starting in it; the last matching line wins\n"
+        "  --vector-order=off|unit|all   --tso=full: barriers that keep 16-byte vector accesses in order with the others: inside each unit (the default),\n"
+        "                       across calls and returns too (all: slower), or none\n"
         "  --no-float-runs      --tso=full: every float load is an ordered one, also in long runs of them, which are otherwise loaded plainly with one\n"
         "                       barrier after the run\n"
         "  --tso-unaligned=check|trap   an ordered 2/4/8-byte access tests its address and takes a plain access with a barrier when unaligned (check, the\n"
@@ -188,7 +190,7 @@ static int recompRun(int argc, char** argv) {
   co.lift.tso = TsoLevel::Full;  // x86 ordering unless a level is chosen (tests/recomp: `off` deadlocks and `mono` reads stale data in program beta)
   static TsoRanges tsoRanges;
   std::string tsoRangesFile;
-  bool rcpcImmo = false, tsoAlignCheck = true, lockDmb = false, floatRuns = true;
+  bool rcpcImmo = false, tsoAlignCheck = true, lockDmb = false, floatRuns = true; int vectorOrder = 1;
 #ifdef BB_RECOMP_LLVM
   CompileOptions cc;
   bool shardsSet = false, jobsSet = false;
@@ -225,6 +227,9 @@ static int recompRun(int argc, char** argv) {
     else if (!strncmp(argv[i], "--tso=", 6)) { if (!parseTsoLevel(argv[i] + 6, co.lift.tso)) usageExit(); }
     else if (is("--tso-ranges")) tsoRangesFile = arg();
     else if (is("--no-float-runs")) floatRuns = false;
+    else if (is("--vector-order=off")) vectorOrder = 0;
+    else if (is("--vector-order=unit")) vectorOrder = 1;
+    else if (is("--vector-order=all")) vectorOrder = 2;
     else if (is("--tso-unaligned=check")) tsoAlignCheck = true;
     else if (is("--tso-unaligned=trap")) tsoAlignCheck = false;
     else if (is("--lock-dmb")) lockDmb = true;
@@ -302,10 +307,10 @@ static int recompRun(int argc, char** argv) {
     printf("memory ordering: default %s, %zu range lines from %s\n", tsoLevelName(co.lift.tso), tsoRanges.lines, tsoRangesFile.c_str());
   }
 #ifdef BB_RECOMP_LLVM
-  cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb; cc.floatRuns = floatRuns;
+  cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb; cc.floatRuns = floatRuns; cc.vectorOrder = vectorOrder;
   if (!tsoRangesFile.empty()) cc.tsoRangesSha = bbrSha256OfFile(tsoRangesFile);
 #else
-  (void)rcpcImmo; (void)tsoAlignCheck; (void)lockDmb; (void)floatRuns;
+  (void)rcpcImmo; (void)tsoAlignCheck; (void)lockDmb; (void)floatRuns; (void)vectorOrder;
 #endif
   co.jobs = std::min(co.jobs, 22u); // 2 of 24 cores stay free on the dev PC
 #ifndef _WIN32

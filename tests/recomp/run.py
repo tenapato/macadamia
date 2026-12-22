@@ -125,9 +125,9 @@ def differences(program, r):
 def judge(program, r, unordered=False):
     bad, note = differences(program, r), ''
     if unordered:  # a build without memory ordering may read stale data: reported, not a failure
-        stale = [b for b in bad if b.startswith(('order_stale_reads', 'order_torn_reads'))]
+        stale = [b for b in bad if b.startswith('order_')]
         bad = [b for b in bad if b not in stale]
-        note = ', ' + ' and '.join(f"{int(x.split('got ')[1], 16)} {x.split('_')[1]} reads" for x in stale) + ' as expected' if stale and not any('nothing' in x for x in stale) else ', no reordering seen'
+        note = ', ' + ' and '.join(f"{int(x.split('got ')[1], 16)} {' '.join(x.split(':')[0].split('_')[1:])}" for x in stale) + ' as expected' if stale and not any('nothing' in x for x in stale) else ', no reordering seen'
     if bad:
         raise Failed('\n'.join(bad))
     known = sum(KNOWN.get(k, ('',))[0] == v for k, v in REFERENCE[program].items())
@@ -285,6 +285,7 @@ def main():
         ('beta: -O2', check_program, 'beta', 'o2', '--resume-entries', '-O2', {}),
         ('beta: compiler ordering only', check_program, 'beta', 'mono', '--resume-entries', '--tso=mono', dict(unordered=True)),
         ('beta: every float load ordered', check_program, 'beta', 'nofloat', '--resume-entries', '--no-float-runs', {}),
+        ('beta: vectors ordered across calls', check_program, 'beta', 'vecall', '--resume-entries', '--vector-order=all', {}),
         ('beta: strictest ordering', check_program, 'beta', 'tso3', '--resume-entries', '--tso=paranoid', {}),
         ('independent of the lift base', check_bases, {}),
         ('same input, same library', check_repeat, {}),
