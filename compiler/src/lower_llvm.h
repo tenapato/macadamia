@@ -40,6 +40,8 @@ struct LowerOptions {
   std::string defPrefix;                        // prefix of the functions defined here ("bbr_" when empty); variants use "bbrv<k>_"
   const HookSites* hookSites = nullptr;         // native hook sites (every unit that holds the instruction gets the slot test)
   // Memory ordering (LiftOptions::tso; the level itself comes with each unit, UnitMeta::tso):
+  bool floatRuns = true;                        // Full: a long run of scalar float loads is loaded plainly, with one barrier before the next access that must
+                                                // stay behind it (findFloatRuns). false: every float load is an ordered one
   bool tsoAlignCheck = true;                    // an ordered access of 2, 4 or 8 bytes tests its address first; unaligned: a plain access with a barrier (the FEX half
                                                 // barrier). false (--tso-unaligned=trap): no test, the runtime must emulate the faulting ldapr/stlr
   bool lockDmb = false;                         // --lock-dmb: a full barrier after every `lock` operation
@@ -61,6 +63,7 @@ struct LowerResult {
   uint32_t volatileLoads = 0;           // guest loads in loops without stores, atomics or exits (spin-waits), lowered volatile
   uint32_t tsoLoads = 0, tsoStores = 0; // guest loads / stores lowered as atomics (monotonic, or acquire / release)
   uint32_t tsoChecks = 0;               // ... of which behind an alignment test (with the half-barrier path next to it)
+  uint32_t tsoFloats = 0;               // scalar float loads of float runs: plain, with one barrier after the run (LowerOptions::floatRuns)
   uint32_t tsoFences = 0;               // barriers added for ordering (half-barrier paths, rep movs/stos, --lock-dmb)
 };
 

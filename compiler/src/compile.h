@@ -36,6 +36,7 @@ struct CompileOptions {
   bool calleeSaved = true;        // see LowerOptions
   bool dirtyCheck = true;         // every unit tests bbr_dirty[its index] first (--no-dirty-check)
   bool resumeEntries = false;     // see LowerOptions
+  bool floatRuns = true;          // see LowerOptions (--no-float-runs)
   bool tsoAlignCheck = true;      // see LowerOptions (--tso-unaligned=check|trap)
   bool lockDmb = false;           // see LowerOptions (--lock-dmb)
   std::string tsoRangesSha;       // SHA-256 of the --tso-ranges file (the summary and libbbaot.json name it)

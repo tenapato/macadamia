@@ -89,6 +89,9 @@ struct Lower {
   llvm::AllocaInst *fN = nullptr, *fZ = nullptr, *fC = nullptr, *fV = nullptr;
   FlagDesc fd;
   std::set<uint32_t> quietLoop;             // blocks of loops with no guest store, atomic, fence or exit: their guest loads are volatile
+  std::set<uint32_t> floatRun;              // node ids of the float loads that are in a float run
+  std::set<uint32_t> startsInRun;           // blocks whose first ordered loads are a float run: a run may go on from the block before
+  bool runOpen = false;                     // plain float loads were emitted and no barrier since
   uint32_t curBlock = ~0u;                  // the IR block being emitted
   uint64_t dirty = 0;                       // static registers (bit g: GPR g, bit 18+x: XMM x) that differ from the context
   std::unordered_map<uint32_t, uint64_t> dirtyIn; // per block, from the dataflow in run()
@@ -146,6 +149,10 @@ struct Lower {
   // ---- state
   void scan();
   void prologue();
+  bool endsFloatRun(Ref node, const IR::IROp_Header* op) const;   // this operation must stay behind earlier loads
+  void findFloatRuns(uint32_t block, Ref blockNode, bool selfLoop);
+  void closeFloatRun();                   // the barrier, when a run is open
+  llvm::BasicBlock* runEdge(uint32_t to); // where a branch to the block goes: through a barrier, unless the run goes on there
   void flagsInit();
   void spill(bool flags);                 // store the dirty registers (and the flags when asked)
   void fill();

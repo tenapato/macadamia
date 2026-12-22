@@ -74,7 +74,7 @@ A profile holds: title and exact file hashes, module order, required system call
 
 1. **Adreno 740 rendering.** SotC-Android is untested on it. The 830 path uses a shader feature that may not exist or work on the 740; the slower fallback may be needed.
 2. **Memory.** ~9–10 GB in total. Sharing game memory with the GPU to remove the ~2–2.8 GB copy was tried in every form upstream, including read-only, and ended in GPU loss or broken images. First target is the burst of new buffers and textures when changing area. 16 GB is the best test device, 12 GB is the real target, 8 GB is probably infeasible.
-3. **Memory ordering.** x86 is stricter than ARM. The rebuild tool's default is loose; SotC-Android runs strict. Start strict, relax only with tests.
+3. **Memory ordering.** x86 is stricter than ARM. The rebuild tool's default is loose; SotC-Android runs strict. Start strict, relax only with tests. Known gap, as in the original tool: 16-byte vector loads are not ordered at the default level.
 4. **Licence of the audio mixer.** SotC-Android's `runtime_ngs2.c` comes from HayatoG/tlg_pc, marked only "GPL-2.0" with no "or later". Get permission from its author or replace it before any release. Every other import gets the same check.
 5. **FEX does not accept AI-written code.** Our FEX changes stay in our repo.
 6. **Game-derived data.** No dumps, recompiled code, shader caches or shader recipes in the repo or releases.

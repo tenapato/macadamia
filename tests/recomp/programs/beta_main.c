@@ -96,6 +96,32 @@ static void messages(u64 id) {
   }
 }
 
+// A sequence lock around 32 floats: odd while they are being written. A reader that sees the same even number before and after its reads has a
+// whole snapshot, if the float loads stay between the two loads of the number. The recompiler loads such long runs of floats plainly, with one
+// barrier behind them: this is the test of that barrier.
+static struct { volatile u64 seq; char pad0[120]; volatile float f[32]; } lockbox __attribute__((aligned(128)));
+static volatile u64 boxDone; static u64 torn;
+#define F1(k) { const float e_ = lockbox.f[k] - want; d += e_ * e_; }
+#define F4(k) F1(k) F1(k + 1) F1(k + 2) F1(k + 3)
+#define F16(k) F4(k) F4(k + 4) F4(k + 8) F4(k + 12)
+static void snapshots(u64 id) {
+  if (id == 0) {
+    for (u64 i = 1; !boxDone; i = i % 8000000 + 1) {   // (a float holds these exactly)
+      lockbox.seq = 2 * i - 1; for (int k = 31; k >= 0; --k) lockbox.f[k] = (float)i;
+      lockbox.seq = 2 * i; for (u64 w = 32 + (i & 127); w; --w) __builtin_ia32_pause();
+    }
+  } else {
+    u64 bad = 0, taken = 0;
+    while (taken < 300000) {
+      const u64 s = lockbox.seq; const float want = (float)(s >> 1); float d = 0;
+      F16(0) F16(16)
+      if (lockbox.seq != s || s & 1) continue;
+      ++taken; bad += d != 0;
+    }
+    torn = bad; boxDone = 1;
+  }
+}
+
 EXPORT void _start(void) {
   static const char words[] = "macadamia: a tough nut to crack";
   host_report("module_call", kit_hash(words, sizeof words)); host_report("module_callback", calls_kit(1234567));
@@ -105,4 +131,5 @@ EXPORT void _start(void) {
   host_threads(worker, 4);
   host_report("threads_counter", counter); host_report("threads_guarded", guarded); host_report_mem("threads_slots", slots, sizeof slots);
   host_threads(messages, 2); host_report("order_stale_reads", stale);
+  host_threads(snapshots, 2); host_report("order_torn_reads", torn);
 }

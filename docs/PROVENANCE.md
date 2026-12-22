@@ -23,6 +23,7 @@ This is a modified version of the Rebuild Tool, not an official release of it. `
   - A return is matched by its address and its stack. Two fibers waiting at the same call no longer get each other's saved registers.
   - Floating-point operations no longer move across a change of the rounding mode.
   - `crc32` with a 64-bit operand passes a 32-bit accumulator on ARM64.
+- Long runs of scalar float loads use one barrier for the run (`--tso=full`; `--no-float-runs` turns it off).
 - `arm64/build-android.sh` builds the compiler for the phone on a Mac. It replaces the Linux scripts `arm64/build.sh` and `package-android.sh`.
 
 Not adapted yet: the documents in `compiler/docs/` and `compiler/README.md`, which still

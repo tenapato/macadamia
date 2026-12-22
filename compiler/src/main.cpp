@@ -49,8 +49,9 @@ static void usage() {
         "  --base <hex>         host address of image vaddr 0 (default 0x2b00000000: no plain constant of the game falls in it;\n"
         "                       a multiple of 4 GB below 0x8000000000, so that it also fits a 39-bit address space; others are tried when it cannot be mapped)\n"
 #endif
-        "  --host <profile>     target features: armv8.2 | armv8.4 (default) | armv9; armv9 (the AYN Thor), or any profile with +rcpc-immo appended\n"
-        "                       (armv8.4+rcpc-immo), lets ordered accesses use ldapur/stlur. Never for the Galaxy S10: they are undefined there\n"
+        "  --host <profile>     target features: armv8.2 | armv8.4 (default) | armv9; armv9, or any profile with +rcpc-immo appended\n"
+        "                       (armv8.4+rcpc-immo), lets ordered accesses use ldapur/stlur. Never for the Galaxy S10: they are undefined there.\n"
+        "                       Not for the AYN Thor either: its fast core runs them up to three times slower\n"
         "  --no-multiblock      one basic block per unit (FEX default is multiblock; the game ships Multiblock=1)\n"
         "  --tso=<level>        x86 memory ordering on the ARM target, off | mono | full | paranoid (default full; off may hang a program that waits in a loop):\n"
         "                       mono: guest loads/stores are monotonic atomics (still ldr/str; the compiler may not hoist, forward or drop them);\n"
@@ -58,6 +59,8 @@ static void usage() {
         "                       paranoid: full plus the stack, x87 and vector accesses (an oracle build, slow)\n"
         "  --tso-ranges <file>  per-function levels: lines `[miss] +<hex>[-+<hex>] [off|mono|full|paranoid]` (no word: full; '#' comments). An address names\n"
         "                       the function holding it, a range the functions starting in it; the last matching line wins\n"
+        "  --no-float-runs      --tso=full: every float load is an ordered one, also in long runs of them, which are otherwise loaded plainly with one\n"
+        "                       barrier after the run\n"
         "  --tso-unaligned=check|trap   an ordered 2/4/8-byte access tests its address and takes a plain access with a barrier when unaligned (check, the\n"
         "                       default), or is emitted without the test (trap: the runtime must emulate the faulting instruction; nothing does yet)\n"
         "  --lock-dmb           a full barrier after every lock-prefixed operation (diagnostic)\n"
@@ -185,7 +188,7 @@ static int recompRun(int argc, char** argv) {
   co.lift.tso = TsoLevel::Full;  // x86 ordering unless a level is chosen (tests/recomp: `off` deadlocks and `mono` reads stale data in program beta)
   static TsoRanges tsoRanges;
   std::string tsoRangesFile;
-  bool rcpcImmo = false, tsoAlignCheck = true, lockDmb = false;
+  bool rcpcImmo = false, tsoAlignCheck = true, lockDmb = false, floatRuns = true;
 #ifdef BB_RECOMP_LLVM
   CompileOptions cc;
   bool shardsSet = false, jobsSet = false;
@@ -221,6 +224,7 @@ static int recompRun(int argc, char** argv) {
     else if (is("--tso")) co.lift.tso = TsoLevel::Full;
     else if (!strncmp(argv[i], "--tso=", 6)) { if (!parseTsoLevel(argv[i] + 6, co.lift.tso)) usageExit(); }
     else if (is("--tso-ranges")) tsoRangesFile = arg();
+    else if (is("--no-float-runs")) floatRuns = false;
     else if (is("--tso-unaligned=check")) tsoAlignCheck = true;
     else if (is("--tso-unaligned=trap")) tsoAlignCheck = false;
     else if (is("--lock-dmb")) lockDmb = true;
@@ -298,10 +302,10 @@ static int recompRun(int argc, char** argv) {
     printf("memory ordering: default %s, %zu range lines from %s\n", tsoLevelName(co.lift.tso), tsoRanges.lines, tsoRangesFile.c_str());
   }
 #ifdef BB_RECOMP_LLVM
-  cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb;
+  cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb; cc.floatRuns = floatRuns;
   if (!tsoRangesFile.empty()) cc.tsoRangesSha = bbrSha256OfFile(tsoRangesFile);
 #else
-  (void)rcpcImmo; (void)tsoAlignCheck; (void)lockDmb;
+  (void)rcpcImmo; (void)tsoAlignCheck; (void)lockDmb; (void)floatRuns;
 #endif
   co.jobs = std::min(co.jobs, 22u); // 2 of 24 cores stay free on the dev PC
 #ifndef _WIN32

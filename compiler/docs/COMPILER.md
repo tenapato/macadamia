@@ -137,9 +137,15 @@ so it may hoist, forward, reorder or drop them. The level says how guest memory 
   under-aligned atomic into a library call. So an ordered access of 2, 4 or 8 bytes tests its address first (`tst x, #size-1; b.ne`); the unaligned
   path is FEX's half barrier: `ldr; dmb ishld` for a load, `dmb ish; str` for a store. `--tso-unaligned=trap` leaves the test out (the runtime
   would have to emulate the faulting instruction; nothing does yet).
+- **Float runs** (`full`; `--no-float-runs` turns them off). There is no acquire load into a vector register before Armv8.9, so an ordered float
+  load is `ldapr w; fmov s, w`. The ordering costs nothing on the Thor, the `fmov` does: a 4x4 multiply takes 45 ns with it and 16 ns without on the
+  Cortex-X3. So 16 or more scalar float loads with no other ordered load, atomic, call or exit between them (4 or more when they are a loop of one
+  block) are loaded with `ldr s`, and one `dmb ishld` follows the run. The run stays behind what precedes it and before what follows it; only the
+  order of the float loads of one run among themselves is given up. `order_torn_reads` in `tests/recomp` tests the barrier.
 - Target features: `+rcpc` in every build (an acquire load is `ldapr`, not the much stronger `ldar`). `--host armv9`, or `+rcpc-immo` appended to
   a profile (`--host armv8.4+rcpc-immo`), adds `+rcpc-immo`: `ldapur`/`stlur` take an offset and save an `add`. Only for a target that has
-  them (the AYN Thor); they are undefined on a Cortex-A76 (Galaxy S10).
+  them; they are undefined on a Cortex-A76 (Galaxy S10). **Do not use it on the AYN Thor**: it has them, but on its Cortex-X3 `ldapur` near an
+  `stlr` is as slow as `ldar`, three times slower than `ldapr` in float code (measured 2026-12-22).
 - `--tso-ranges <file>`: per-function levels over the default. Lines are `[miss] +<hex>[-+<hex>] [off|mono|full|paranoid]` (the syntax of
   `--extra-entries` plus a level word; no word means `full`; `#` comments). An address names the function that holds it, a range the functions
   that start in it; the last matching line wins. The shard keys of `--resume` hold the levels of the shard's functions, so a changed range

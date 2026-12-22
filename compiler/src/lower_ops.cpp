@@ -64,10 +64,60 @@ void Lower::tsoFence(bool full) {
   ++res->tsoFences;
 }
 
+// ---- float runs
+// There is no acquire load into a vector register before Armv8.9, so an ordered float load is `ldapr w` and `fmov s, w`. The Cortex-X3 does one such
+// fmov per cycle, which makes float-heavy code almost three times slower; the ordering itself costs nothing. Such code therefore loads its floats
+// with `ldr s`, and one `dmb ishld` after the last of them does for the whole run what the acquires do for each load.
+//   Kept: the run is behind every ordered load before it (that is an acquire), and every ordered load, atomic, call, return and hook after it is
+//   behind the run (the barrier). Stores are releases as everywhere: they are behind all loads and stores before them.
+//   Given up: the order of the float loads of one run among themselves. A program sees that only when one float tells it that another float is ready,
+//   with no integer load in between. (16-byte vector loads have no order at this level at all.)
+// A barrier costs about as much as ten to twenty fmovs, so short runs stay ordered loads.
+bool Lower::endsFloatRun(Ref node, const IR::IROp_Header* op) const {
+  using namespace IR;
+  switch (op->Op) {
+  case OP_LOADMEMTSO: return static_cast<unsigned>(op->Size) != 16 && !floatRun.count(IR.GetID(node).Value);
+  case OP_EXITFUNCTION: case OP_BREAK: case OP_SYSCALL: case OP_THUNK: case OP_FENCE: case OP_MEMCPY: case OP_MEMSET: return true;
+  default: { const std::string_view n = IR::GetName(op->Op); return n.find("Atomic") != n.npos || n.find("CAS") != n.npos; }
+  }
+}
+void Lower::findFloatRuns(uint32_t block, Ref blockNode, bool selfLoop) {
+  using namespace IR;
+  std::vector<uint32_t> run;
+  bool first = true;                       // no operation that ends a run so far
+  auto close = [&](bool whole) {
+    if (run.size() >= (whole && selfLoop ? 4u : 16u)) {   // (a loop of one block has the barrier behind the loop)
+      floatRun.insert(run.begin(), run.end());
+      if (first) startsInRun.insert(block);
+    }
+    run.clear(); first = false;
+  };
+  for (auto [Node, op] : IR.GetCode(blockNode)) {
+    const unsigned size = static_cast<unsigned>(op->Size);
+    if (op->Op == OP_LOADMEMTSO && op->C<IROp_LoadMemTSO>()->Class == RegClass::FPR && (size == 4 || size == 8)) run.push_back(IR.GetID(Node).Value);
+    else if (endsFloatRun(Node, op)) close(false);
+  }
+  close(first);
+}
+void Lower::closeFloatRun() {
+  if (runOpen) tsoFence(false);
+  runOpen = false;
+}
+BasicBlock* Lower::runEdge(uint32_t to) {
+  if (!runOpen || startsInRun.count(to)) return bbOf[to];
+  auto* bb = newBB("runend");
+  IRBuilder<> eb(bb);
+  eb.CreateFence(AtomicOrdering::Acquire);
+  eb.CreateBr(bbOf[to]);
+  ++res->tsoFences;
+  return bb;
+}
+
 // An ordered load. An acquire load must be naturally aligned: LLVM turns an under-aligned atomic into a library call, and ldapr faults on an
 // address that is not (without LSE2: any unaligned one; with it: one that crosses 16 bytes). So the address is tested first; the unaligned
 // path is FEX's half barrier, a plain load followed by `dmb ishld`.
 Value* Lower::loadOrdered(Value* addr, unsigned bytes, MemOrd ord) {
+  if (ord == MemOrd::Ordered) closeFloatRun();
   Value* p = B.CreateIntToPtr(addr, Ptr);
   auto* ty = iN(bytes * 8);
   auto atomicLoad = [&](Type* t, Value* ptr, unsigned al, AtomicOrdering o) {
@@ -944,6 +994,14 @@ bool Lower::emitMemOp(Ref node, IR::IROp_Header* op) {
   // The TSO forms (a function above the Off level is lifted with them, lifter.cpp): the same access, ordered as the unit's level says.
   case OP_LOADMEMTSO: {
     auto* o = op->C<IROp_LoadMemTSO>();
+    if (floatRun.count(IR.GetID(node).Value)) {
+      auto* l = B.CreateAlignedLoad(iN(size * 8), B.CreateIntToPtr(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), Ptr), Align(size));
+      l->setAtomic(AtomicOrdering::Monotonic);   // `ldr s`: any address; kept by the compiler, never merged or dropped
+      def(node, toV(B.CreateZExt(l, I128)));
+      ++res->tsoFloats;
+      runOpen = true;
+      return true;
+    }
     def(node, loadVal(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), size, o->Class == RegClass::FPR, true));
     return true;
   }

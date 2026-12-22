@@ -492,6 +492,7 @@ void Lower::fillAll() {
 // Flags stay as they were (the callback cannot change them): they are put into the allocas before the test, so the jump path
 // continues from there, while the fall-through path goes on with the lazy flag descriptor.
 void Lower::emitHookSite(const HookSite& hs) {
+  closeFloatRun();   // the callback may load anything
   materialize();
   Value* slotAddr;
   if (m.O.stableHookRefs) {
@@ -658,6 +659,7 @@ void Lower::trapUnsupported(Ref node, IR::IROp_Header* op) {
 }
 
 bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
+  if (runOpen && endsFloatRun(node, op)) closeFloatRun();
   switch (op->Op) {
   case IR::OP_BEGINBLOCK: case IR::OP_ENDBLOCK: case IR::OP_CODEBLOCK: case IR::OP_IRHEADER: case IR::OP_DUMMY:
   case IR::OP_INVALIDATEFLAGS: case IR::OP_INLINECONSTANT: case IR::OP_INLINEENTRYPOINTOFFSET:
@@ -685,7 +687,7 @@ bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
   }
   case IR::OP_JUMP: {
     materialize();
-    B.CreateBr(bbOf[op->C<IR::IROp_Jump>()->TargetBlock.ID().Value]);
+    B.CreateBr(runEdge(op->C<IR::IROp_Jump>()->TargetBlock.ID().Value));
     return true;
   }
   case IR::OP_CONDJUMP: {
@@ -707,7 +709,10 @@ bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
       }
     }
     materialize();
-    B.CreateCondBr(c, bbOf[o->TrueBlock.ID().Value], bbOf[o->FalseBlock.ID().Value]);
+    const uint32_t to[2] = {o->TrueBlock.ID().Value, o->FalseBlock.ID().Value};
+    if (!startsInRun.count(to[0]) && !startsInRun.count(to[1])) closeFloatRun();
+    auto* taken = runEdge(to[0]);
+    B.CreateCondBr(c, taken, runEdge(to[1]));
     return true;
   }
   case IR::OP_EXITFUNCTION: emitExit(node, op->C<IR::IROp_ExitFunction>()); return true;
@@ -924,6 +929,9 @@ void Lower::run() {
     for (uint32_t id : order) if (!index.count(id)) strong(id);
   }
 
+  if (tso == TsoLevel::Full && m.O.floatRuns)
+    for (uint32_t id : post) { const auto& sc = blocks[id].succ; findFloatRuns(id, blocks[id].node, std::find(sc.begin(), sc.end(), id) != sc.end()); }
+
   std::set<uint32_t> emitted;
   for (uint32_t id : post) {
     emitted.insert(id);
@@ -932,6 +940,7 @@ void Lower::run() {
     fd = FlagDesc{};
     ++curRegion;
     dirty = dirtyIn[id];
+    runOpen = startsInRun.count(id) != 0;   // (it may be entered with a run open; if not, the run that starts here opens one anyway)
     for (auto [Node, op] : IR.GetCode(blocks[id].node)) {
       if (terminated()) break;
       // Multi-output ops write their handle nodes through allocas.
