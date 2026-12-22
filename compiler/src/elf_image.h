@@ -21,12 +21,16 @@
 // macOS on Apple Silicon reserves everything below 0x7000000000 (the dyld shared cache, then a reserved hole up to 0x7000000000), so none of
 // the bases below can be mapped there; the old base 0x3a7700000000 can, and gives the byte-identical library (docs/NATIVE_CPU.md, "The lift base").
 constexpr uint64_t kDefaultLiftBase = 0x3a7700000000ull;
-constexpr uint64_t kFallbackLiftBases[] = {0x2b00000000ull, 0x3d00000000ull, 0x4700000000ull};
+constexpr uint64_t kFallbackLiftBases[] = {0x4b5300000000ull, 0x2d1900000000ull};
 #else
 constexpr uint64_t kDefaultLiftBase = 0x2b00000000ull;
 // Bases to try when the default cannot be mapped (the address range is taken), see ElfImage::mapFailed. Each one was checked like the default.
 constexpr uint64_t kFallbackLiftBases[] = {0x3d00000000ull, 0x4700000000ull};
 #endif
+
+// The bases of `candidates` whose window [base, base + image size) holds no 64-bit value that the executable segments of the program contain at any byte
+// offset, in order: with such a base no immediate of the program is taken for an image address. `path` is an ELF file or a BBPROBE5 boot image.
+std::vector<uint64_t> safeLiftBases(const std::string& path, const std::vector<uint64_t>& candidates, std::string& err);
 
 struct ElfSegment {
   uint64_t vaddr, filesz, memsz, offset;
@@ -70,8 +74,8 @@ struct ElfImage {
   bool load(const std::string& path, uint64_t baseAddr, std::string& err);
 
   // Boot mode: the memory image the runtime builds (scripts/link_modules.py output, BBPROBE5: eboot + linked modules),
-  // mapped at base + vaddr. `ebootElf` supplies the eboot's PT_GNU_EH_FRAME, the .prx files (in prxDir, named in
-  // link.json next to the boot file, else libc.prx and libSceFios2.prx) theirs.
+  // mapped at base + vaddr. `ebootElf` supplies the eboot's PT_GNU_EH_FRAME, the module files (in prxDir, named in
+  // link.json next to the boot file, in link order) theirs. An image without modules needs neither.
   bool loadBoot(const std::string& bootPath, const std::string& ebootElf, const std::string& prxDir, uint64_t baseAddr, std::string& err);
   const ModuleInfo* moduleOf(uint64_t vaddr) const;
 

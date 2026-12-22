@@ -155,8 +155,8 @@ int bbrSystem(const std::string& bundleDir, const std::string& cmd) {
     std::vector<std::string> t = split(cmd);
     if (has(cmd, "--target=aarch64-linux-android") && has(cmd, "bbr_x87_all.c"))
       return copyFile(bundleDir + "/helpers-aarch64.o", after(t, "-o")) ? 0 : 1;
-    if (has(cmd, "--target=aarch64-linux-android") && has(cmd, "-soname,libbbcpu.so"))
-      return copyFile(bundleDir + "/libbbcpu-stub.so", after(t, "-o")) ? 0 : 1;
+    if (has(cmd, "--target=aarch64-linux-android") && has(cmd, "-Wl,-soname,"))
+      return copyFile(bundleDir + "/runtime-stub.so", after(t, "-o")) ? 0 : 1;
 #ifdef BBR_BUNDLED
     if (has(cmd, "ld.lld ") && has(cmd, "aarch64linux")) {
       // nice -n 19 <ndk>/ld.lld <args>: drop the prefix, the NDK's library directory and -lm (the bundle's copy of the NDK's libm.so stands in: the

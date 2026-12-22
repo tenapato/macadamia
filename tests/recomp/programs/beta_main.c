@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Program "beta": an executable and two modules with names of their own. Calls, data and callbacks across images, setjmp/longjmp,
+// stack switches (fibers), a vtable, threads.
+#include "guest.h"
+
+extern u64 kit_hash(const void* p, u64 n);
+extern u64 kit_fold(u64 (*fn)(u64), u64 n);       // calls the pointer it is given
+extern const u32 kit_table[16];                   // data in a module
+extern double shapes_total(u64 n);
+extern u64 shapes_chain(u64 x);                   // shapes calls kit
+typedef struct { u64 reg[8]; } JumpBuffer;
+extern int kit_setjmp(JumpBuffer*) __attribute__((returns_twice));
+extern void kit_longjmp(JumpBuffer*, int) __attribute__((noreturn));
+extern void kit_switch(u64* saveSp, u64 newSp);   // stores the callee-saved registers, changes the stack, returns there
+
+NOINLINE static u64 square(u64 x) { return x * x + 1; }
+NOINLINE static u64 calls_kit(u64 x) { return kit_fold(square, x & 15) ^ x; }
+
+static JumpBuffer jump;
+NOINLINE static void deep(u64 n, volatile u64* trail) { *trail = mix(*trail, n); if (!n) kit_longjmp(&jump, 42); deep(n - 1, trail); *trail = 0; }
+NOINLINE static u64 jumps(void) {
+  volatile u64 trail = 1; volatile int rounds = 0;
+  const int r = kit_setjmp(&jump);
+  trail = mix(trail, r);
+  if (++rounds < 5) deep(rounds * 3, &trail);
+  return mix(trail, rounds);
+}
+
+static u64 mainSp, fiberSp[2], fiberLog = 11;
+static unsigned char fiberStack[2][16384] __attribute__((aligned(16)));
+static int fiberNow, fiberDone;
+NOINLINE static void yield(void) { kit_switch(&fiberSp[fiberNow], mainSp); }
+NOINLINE static u64 fiber_step(u64 id, u64 i) { yield(); return mix(id, i); }
+static void fiber_body(void) {
+  const u64 id = fiberNow; u64 local = id * 1000;
+  for (u64 i = 0; i < 6 + id; ++i) { local += fiber_step(id, i); fiberLog = mix(fiberLog, local); }
+  fiberDone |= 1 << id;
+  for (;;) yield();
+}
+NOINLINE static u64 fibers(void) {
+  for (int f = 0; f < 2; ++f) {
+    u64* sp = (u64*)(fiberStack[f] + sizeof fiberStack[f]);
+    *--sp = 0; *--sp = (u64)fiber_body; for (int i = 0; i < 6; ++i) *--sp = 0;   // as kit_switch leaves a stack
+    fiberSp[f] = (u64)sp;
+  }
+  u64 turns = 0;
+  while (fiberDone != 3) { fiberNow = turns++ & 1; kit_switch(&mainSp, fiberSp[fiberNow]); }
+  return mix(fiberLog, turns);
+}
+
+typedef struct Shape Shape;
+typedef struct { u64 (*area)(const Shape*); u64 (*scale)(Shape*, u64); } Vtable;
+struct Shape { const Vtable* v; u64 w, h; };
+static u64 rect_area(const Shape* s) { return s->w * s->h; }
+static u64 tri_area(const Shape* s) { return s->w * s->h / 2; }
+static u64 any_scale(Shape* s, u64 k) { s->w *= k; return s->v->area(s); }
+static const Vtable rect = {rect_area, any_scale}, tri = {tri_area, any_scale};
+static Shape shapes[4] = {{&rect, 3, 4}, {&tri, 5, 6}, {&rect, 7, 8}, {&tri, 9, 10}};
+NOINLINE static u64 virtuals(void) { u64 h = 12; for (int r = 0; r < 50; ++r) for (int i = 0; i < 4; ++i) h = mix(h, shapes[i].v->scale(&shapes[i], 1 + (h & 3))); return h; }
+
+static u64 counter, slots[4];
+static u32 lock;
+static u64 guarded;
+static void worker(u64 id) {
+  u64 h = id;
+  for (int i = 0; i < 20000; ++i) {
+    __atomic_fetch_add(&counter, id + 1, __ATOMIC_SEQ_CST);
+    if (i % 16 == 0) {
+      while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&lock, __ATOMIC_RELAXED)) __builtin_ia32_pause();
+      guarded += id + 1; __atomic_store_n(&lock, 0, __ATOMIC_SEQ_CST);
+    }
+    h = mix(h, i);
+  }
+  slots[id] = h;
+}
+
+EXPORT void _start(void) {
+  static const char words[] = "macadamia: a tough nut to crack";
+  host_report("module_call", kit_hash(words, sizeof words)); host_report("module_callback", calls_kit(1234567));
+  u64 h = 13; for (int i = 0; i < 16; ++i) h = mix(h, kit_table[i]);
+  host_report("module_data", h); host_report("module_double", bits(shapes_total(40))); host_report("module_chain", shapes_chain(99));
+  host_report("host_callback", host_callback(calls_kit, 7)); host_report("setjmp", jumps()); host_report("fibers", fibers()); host_report("virtuals", virtuals());
+  host_threads(worker, 4);
+  host_report("threads_counter", counter); host_report("threads_guarded", guarded); host_report_mem("threads_slots", slots, sizeof slots);
+}

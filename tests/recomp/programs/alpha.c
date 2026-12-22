@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Program "alpha": one executable, no modules. Instruction semantics and control flow inside one image.
+#include "guest.h"
+#include <immintrin.h>
+
+static u64 rng = 0x9e3779b97f4a7c15ull;
+static u64 next(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
+
+NOINLINE static u64 integers(void) {
+  u64 h = 1;
+  for (int i = 0; i < 2000; ++i) {
+    const u64 a = next(), b = next() | 1; const u32 s = a & 63;
+    h = mix(h, a * b); h = mix(h, a / b); h = mix(h, a % (b >> 40 | 1));
+    h = mix(h, (u64)((int64_t)a / (int64_t)(b >> 33 | 1))); h = mix(h, (u64)((int64_t)a >> s));
+    h = mix(h, a << s | a >> (-s & 63)); h = mix(h, __builtin_popcountll(a)); h = mix(h, _tzcnt_u64(a)); h = mix(h, _lzcnt_u64(b));
+    h = mix(h, _andn_u64(a, b)); h = mix(h, _bextr_u64(a, 5, 17)); h = mix(h, __builtin_bswap64(a));
+    h = mix(h, (uint8_t)a * (uint8_t)b); h = mix(h, (uint16_t)((int16_t)a / (int16_t)(b | 1)));
+    h = mix(h, (u64)((unsigned __int128)a * b >> 64));
+  }
+  return h;
+}
+NOINLINE static u64 carry(void) {   // add/adc and sub/sbb chains, div and idiv of a 128-bit dividend
+  unsigned long long a[4] = {next(), next(), next(), next()}, b[4] = {next(), next(), next(), next()};
+  u64 h = 2;
+  for (int r = 0; r < 200; ++r) {
+    unsigned char c = 0;
+    for (int i = 0; i < 4; ++i) c = _addcarry_u64(c, a[i], b[i], &a[i]);
+    h = mix(h, c); c = 0;
+    for (int i = 0; i < 4; ++i) c = _subborrow_u64(c, b[i], a[3 - i], &b[i]);
+    h = mix(h, c + a[0] + b[3]);
+    u64 q, m; const u64 d = a[1] | 1ull << 63, hi = b[1] % d;
+    __asm__("divq %4" : "=a"(q), "=d"(m) : "a"(b[0]), "d"(hi), "r"(d) : "cc");
+    h = mix(mix(h, q), m);
+    int64_t sq, sm; const int64_t n = (int64_t)a[2], sd = (int64_t)(b[2] >> 20 | 3);
+    __asm__("cqto; idivq %3" : "=a"(sq), "=&d"(sm) : "a"(n), "r"(sd) : "cc");
+    h = mix(mix(h, sq), sm);
+  }
+  return h;
+}
+NOINLINE static u64 switches(u64 n) {   // a dense switch: a jump table
+  u64 h = 3;
+  for (u64 i = 0; i < n; ++i) {
+    const u64 x = next();
+    switch (x % 13) {
+      case 0: h += x; break;            case 1: h ^= x >> 3; break;        case 2: h = h * 31 + 7; break;
+      case 3: h -= x << 5; break;       case 4: h = ~h; break;             case 5: h = mix(h, i); break;
+      case 6: h ^= h << 9; /* fall through */
+      case 7: h += 0x1234567; break;    case 8: h = h << 7 | h >> 57; break; case 9: h ^= x * x; break;
+      case 10: h -= i; break;           case 11: h = mix(h, x); break;     default: h += 1; break;
+    }
+  }
+  return h;
+}
+typedef u64 (*Op)(u64, u64);
+NOINLINE static u64 op0(u64 a, u64 b) { return a + b * 3; }
+NOINLINE static u64 op1(u64 a, u64 b) { return a ^ (b << 11); }
+NOINLINE static u64 op2(u64 a, u64 b) { return mix(a, b); }
+static const Op ops[4];
+NOINLINE static u64 op3(u64 a, u64 b) { return b & 7 ? ops[b & 1](a, b >> 1) : a; }   // an indirect tail call
+static const Op ops[4] = {op0, op1, op2, op3};
+NOINLINE static u64 indirect(void) { u64 h = 4; for (int i = 0; i < 3000; ++i) { const u64 x = next(); h = ops[x & 3](h, x >> 2); } return h; }
+NOINLINE static u64 ackermann(u64 m, u64 n) { return !m ? n + 1 : !n ? ackermann(m - 1, 1) : ackermann(m - 1, ackermann(m, n - 1)); }
+
+static float fa[256] __attribute__((aligned(32))), fb[256] __attribute__((aligned(32)));
+static double da[128] __attribute__((aligned(32)));
+NOINLINE static u64 vectors(void) {
+  for (int i = 0; i < 256; ++i) { fa[i] = (float)(int32_t)next() * 0x1p-20f; fb[i] = (float)(i - 100) * 0.37f; }
+  for (int i = 0; i < 128; ++i) da[i] = (double)(int64_t)next() * 0x1p-40;
+  u64 h = 5;
+  __m256 sum = _mm256_setzero_ps();
+  for (int i = 0; i < 256; i += 8) {
+    const __m256 x = _mm256_load_ps(fa + i), y = _mm256_load_ps(fb + i);
+    const __m256 z = _mm256_add_ps(_mm256_mul_ps(x, y), _mm256_div_ps(x, _mm256_add_ps(_mm256_mul_ps(y, y), _mm256_set1_ps(1))));
+    const __m256 w = _mm256_blendv_ps(z, _mm256_sqrt_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.0f), z)), _mm256_cmp_ps(x, y, _CMP_LT_OQ));
+    const __m256 c = _mm256_permute2f128_ps(w, x, 0x21);   // across the two 128-bit halves
+    sum = _mm256_add_ps(sum, _mm256_hadd_ps(c, _mm256_shuffle_ps(w, y, 0x4e)));
+    _mm256_store_ps(fb + i, w);
+    h = mix(h, _mm256_movemask_ps(w));
+  }
+  __m256d d = _mm256_set1_pd(1);
+  for (int i = 0; i < 128; i += 4) d = _mm256_sub_pd(_mm256_max_pd(d, _mm256_load_pd(da + i)), _mm256_round_pd(_mm256_load_pd(da + i), 1));
+  float s[8]; double e[4]; _mm256_storeu_ps(s, sum); _mm256_storeu_pd(e, d);
+  for (int i = 0; i < 8; ++i) h = mix(h, bitsf(s[i]));
+  for (int i = 0; i < 4; ++i) h = mix(h, bits(e[i]));
+  // a VEX-coded 128-bit write clears the upper half of the register
+  __m256i r = _mm256_set1_epi32(-1); 
+  __asm__("vmovdqa %0, %%ymm0\n vpaddd %%xmm0, %%xmm0, %%xmm0\n vmovdqa %%ymm0, %0" : "+m"(r) : : "xmm0");
+  u64 t[4]; _mm256_storeu_si256((__m256i*)t, r); for (int i = 0; i < 4; ++i) h = mix(h, t[i]);
+  return h;
+}
+NOINLINE static u64 packed(void) {   // 128-bit integer SIMD
+  __m128i a = _mm_set_epi64x(next(), next()), b = _mm_set_epi64x(next(), next()); u64 h = 6;
+  for (int i = 0; i < 500; ++i) {
+    a = _mm_add_epi16(a, _mm_shuffle_epi8(b, _mm_xor_si128(a, _mm_set1_epi8(0x0f))));
+    b = _mm_xor_si128(_mm_mullo_epi32(a, b), _mm_packus_epi16(a, b));
+    b = _mm_adds_epu8(b, _mm_madd_epi16(a, _mm_unpacklo_epi8(a, b))); a = _mm_sub_epi8(a, _mm_mulhi_epu16(b, a));
+    h = mix(h, _mm_movemask_epi8(_mm_cmpgt_epi8(a, b))); h = mix(h, _mm_testz_si128(a, b)); h = mix(h, _mm_extract_epi16(a, 3));
+    b = _mm_alignr_epi8(a, b, 5); a = _mm_sll_epi32(a, _mm_cvtsi32_si128(i & 7));
+  }
+  return mix(mix(h, _mm_cvtsi128_si64(a)), _mm_extract_epi64(b, 1));
+}
+// Where x86 and ARM disagree: overflow of float to integer, NaN in min/max, the sign of the default NaN, denormals.
+NOINLINE static u64 corners(void) {
+  u64 h = 7;
+  const double big = OPAQUE(1e300), nan = OPAQUE(__builtin_nan("")), zero = OPAQUE(0.0), one = OPAQUE(1.0), nz = OPAQUE(-0.0);
+  h = mix(h, _mm_cvttsd_si64(_mm_set_sd(big))); h = mix(h, (u32)_mm_cvttsd_si32(_mm_set_sd(-big))); h = mix(h, _mm_cvttsd_si64(_mm_set_sd(nan)));
+  h = mix(h, (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(2.5)))); h = mix(h, (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(3.5))));
+  h = mix(h, bits(_mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(nan), _mm_set_sd(one))))); h = mix(h, bits(_mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(one), _mm_set_sd(nan)))));
+  h = mix(h, bits(_mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(zero), _mm_set_sd(nz))))); h = mix(h, bits(_mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(nz), _mm_set_sd(zero)))));
+  h = mix(h, bits(zero / zero)); h = mix(h, bits(big * big - big * big)); h = mix(h, bits(OPAQUE(5e-324) * OPAQUE(0.5))); h = mix(h, bits(OPAQUE(2.3e-308) / OPAQUE(3.0)));
+  h = mix(h, bitsf((float)OPAQUE(1e-42))); h = mix(h, nan == nan); h = mix(h, nan < one); h = mix(h, !(nan >= one));
+  __m128 v = _mm_set_ps(1e20f, -1e20f, 1.5f, -1.5f); __m128i c = _mm_cvttps_epi32(v); h = mix(mix(h, _mm_cvtsi128_si64(c)), _mm_extract_epi64(c, 1));
+  const unsigned csr = _mm_getcsr();   // rounding toward minus infinity, then back
+  _mm_setcsr((csr & ~0x6000u) | 0x2000u); h = mix(h, bits(one / OPAQUE(3.0))); h = mix(h, (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(-2.5)))); _mm_setcsr(csr);
+  return mix(h, bits(one / OPAQUE(3.0)));
+}
+NOINLINE static u64 x87(void) {   // values a double holds exactly: the recompiler keeps x87 registers as doubles
+  long double s = 0; for (int i = 1; i <= 100; ++i) s += (long double)i * 0.5L; const double r = (double)(s * 4.0L - 1.0L);
+  long double q = OPAQUE(81.0L); __asm__("fsqrt" : "+t"(q)); int64_t n = (int64_t)(q + 0.5L);
+  return mix(mix(8, bits(r)), n);
+}
+static u64 shared[2] __attribute__((aligned(16)));
+NOINLINE static u64 atomics(void) {
+  u64 h = 9; shared[0] = next(); shared[1] = next();
+  for (int i = 0; i < 100; ++i) {
+    h = mix(h, __atomic_fetch_add(&shared[0], 0x123456789ull * i, __ATOMIC_SEQ_CST)); h = mix(h, __atomic_exchange_n(&shared[1], h, __ATOMIC_SEQ_CST));
+    u64 want = i & 1 ? shared[0] : 5; h = mix(h, __atomic_compare_exchange_n(&shared[0], &want, h, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)); h = mix(h, want);
+    u64 lo = shared[0], hi = shared[1]; uint8_t ok;
+    __asm__("lock cmpxchg16b %1; setz %0" : "=q"(ok), "+m"(*(unsigned __int128*)shared), "+a"(lo), "+d"(hi) : "b"(hi ^ i), "c"(lo + i) : "cc");
+    h = mix(h, ok); uint8_t was; __asm__("lock btsq %2, %1; setc %0" : "=q"(was), "+m"(shared[0]) : "r"((u64)(i & 63)) : "cc"); h = mix(h, was);
+  }
+  return mix(mix(h, shared[0]), shared[1]);
+}
+static uint8_t text[4096], copy[4096 + 16];
+NOINLINE static u64 strings(void) {   // rep string instructions, in both directions, and unaligned accesses
+  for (int i = 0; i < 4096; ++i) text[i] = (uint8_t)(next() >> 13);
+  void *d = copy + 3, *s = text + 1; u64 n = 4000;
+  __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+  d = copy + 100; n = 50; __asm__ volatile("rep stosq" : "+D"(d), "+c"(n) : "a"(0x0102030405060708ull) : "memory");
+  d = copy + 2100; s = copy + 2090; n = 300; __asm__ volatile("std; rep movsb; cld" : "+D"(d), "+S"(s), "+c"(n) : : "memory", "cc");
+  u64 h = 10; for (int i = 0; i < 4000; i += 7) { u64 v; __builtin_memcpy(&v, copy + i, 8); h = mix(h, v); }
+  return h;
+}
+// 0x3a7700000002 is a plain number that looks like an address of this image at the recompiler's first lift base.
+NOINLINE static u64 lookalike(u64 x) { return (x ^ 0x3a7700000002ull) + 0x3a7700000100ull; }
+NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h) { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h; }
+
+EXPORT void _start(void) {
+  host_report("integers", integers()); host_report("carry", carry()); host_report("switches", switches(5000)); host_report("indirect", indirect());
+  host_report("ackermann", ackermann(2, 300)); host_report("vectors", vectors()); host_report("packed", packed()); host_report("corners", corners());
+  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); host_report("lookalike", lookalike(OPAQUE(77ull)));
+  host_report("stack_args", sum7(next(), next(), next(), next(), next(), next(), next(), next()));
+  host_report("host_int", host_mix(1, next(), 3, next(), 5, next())); host_report("host_float", bits(host_scale(OPAQUE(1.1), 3.7)));
+  host_report_mem("mem_floats", fb, sizeof fb); host_report_mem("mem_copy", copy, sizeof copy);
+}

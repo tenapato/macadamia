@@ -1028,7 +1028,8 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     std::string dir = opt.helpersDir.empty() ? std::string(BBR_HELPERS_DIR) : opt.helpersDir;
     std::string cmd;
     if (opt.target.aarch64) {
-      cmd = "nice -n 19 " + opt.ndk + "/toolchains/llvm/prebuilt/" BBR_NDK_HOST "/bin/clang --target=aarch64-linux-android30";
+      cmd = opt.llvmBin.empty() ? "nice -n 19 " + opt.ndk + "/toolchains/llvm/prebuilt/" BBR_NDK_HOST "/bin/clang --target=aarch64-linux-android30"
+                                : "nice -n 19 " + opt.llvmBin + "/clang --target=aarch64-linux-android30 -isystem " + dir + "/freestanding";
     } else {
       cmd = "nice -n 19 clang";
     }
@@ -1047,21 +1048,26 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     std::string cmd;
     if (opt.target.aarch64) {
       const std::string bin = opt.ndk + "/toolchains/llvm/prebuilt/" BBR_NDK_HOST;
-      cmd = "nice -n 19 " + bin + "/bin/ld.lld -shared -m aarch64linux --hash-style=gnu -z noexecstack -z max-page-size=16384 -Bsymbolic --build-id=none "
+      const std::string tools = opt.llvmBin.empty() ? bin + "/bin" : opt.llvmBin;
+      cmd = "nice -n 19 " + tools + "/ld.lld -shared -m aarch64linux --hash-style=gnu -z noexecstack -z max-page-size=16384 -Bsymbolic --build-id=none "
             "-soname " + opt.soPath.substr(opt.soPath.rfind('/') + 1) + " -o " + opt.soPath;
       for (auto& o : objFiles) cmd += " " + o;
       for (auto& o : vres.objFiles) cmd += " " + o;
       if (!tablePath.empty()) cmd += " " + tablePath;
       cmd += " " + helperObj;
-      cmd += " -L" + bin + "/sysroot/usr/lib/aarch64-linux-android/30 -lm"; // the helpers call libm (sin, exp2, fmod ...)
-      cmd += " " + bin + "/lib/clang/21/lib/linux/libclang_rt.builtins-aarch64-android.a";
-      // DT_NEEDED libbbcpu.so: the bbr_* helpers live there, and Android's linker resolves a dlopen()ed library's symbols only
+      if (opt.llvmBin.empty()) {
+        cmd += " -L" + bin + "/sysroot/usr/lib/aarch64-linux-android/30 -lm"; // the helpers call libm (sin, exp2, fmod ...)
+        cmd += " " + bin + "/lib/clang/21/lib/linux/libclang_rt.builtins-aarch64-android.a";
+      }
+      // DT_NEEDED <runtime soname>: the bbr_* helpers live there, and Android's linker resolves a dlopen()ed library's symbols only
       // against the global group (the executable, LD_PRELOAD) and the library's own DT_NEEDED tree, not against the
       // executable's DT_NEEDED libraries as glibc does (dlopen failed: cannot locate symbol "bbr_dispatch"). A soname stub
-      // made here gives the entry; at run time it is the libbbcpu.so already loaded.
-      const std::string stub = opt.soPath + ".libbbcpu-stub.so";
+      // made here gives the entry; at run time it is the runtime library already loaded.
+      const std::string stub = opt.soPath + ".runtime-stub.so";
       opt.workFiles.push_back(stub);
-      const std::string mk = "nice -n 19 " + bin + "/bin/clang --target=aarch64-linux-android30 -shared -nostdlib -Wl,-soname,libbbcpu.so -x c /dev/null -o " + stub;
+      const std::string mk = opt.llvmBin.empty() ? "nice -n 19 " + bin + "/bin/clang --target=aarch64-linux-android30 -shared -nostdlib -Wl,-soname," + opt.runtimeSoname + " -x c /dev/null -o " + stub
+                                                 : tools + "/clang --target=aarch64-linux-android30 -c -x c /dev/null -o " + stub + ".o && " + tools + "/ld.lld -shared -m aarch64linux -soname " + opt.runtimeSoname + " -o " + stub + " " + stub + ".o";
+      if (!opt.llvmBin.empty()) opt.workFiles.push_back(stub + ".o");
       if (bbrSystem(opt.bundleDir, mk) != 0) { bbrError("cannot make %s", stub.c_str()); return 1; }
       cmd += " --no-as-needed " + stub;
     } else {

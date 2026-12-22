@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "elf_image.h"
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +21,7 @@ struct Ehdr { uint8_t ident[16]; uint16_t type, machine; uint32_t version; uint6
               uint32_t flags; uint16_t ehsize, phentsize, phnum, shentsize, shnum, shstrndx; };
 struct Phdr { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; };
 constexpr uint32_t PT_LOAD_ = 1, PT_GNU_EH_FRAME_ = 0x6474e550;
+constexpr uint64_t kMaxModules = 256;
 constexpr uint64_t Page = 0x4000; // PS4 segment alignment; also a multiple of the host page size
 
 // Program headers of an ELF file, plain or wrapped in a (plaintext) PS4 SELF: magic 4f 15 3d 1d, u16 segment count at
@@ -121,6 +123,47 @@ bool ElfImage::load(const std::string& path, uint64_t baseAddr, std::string& err
   return true;
 }
 
+std::vector<uint64_t> safeLiftBases(const std::string& path, const std::vector<uint64_t>& candidates, std::string& err) {
+  std::vector<uint8_t> f;
+  if (!readFile(path, f)) { err = "cannot read " + path; return {}; }
+  struct Range { uint64_t offset, size; };
+  std::vector<Range> code;
+  uint64_t top = 0;
+  auto u64 = [&](uint64_t at) { uint64_t v = 0; if (at + 8 <= f.size()) memcpy(&v, f.data() + at, 8); return v; };
+  if (f.size() >= 104 && !memcmp(f.data(), "BBPROBE5", 8)) {
+    const uint64_t size = u64(8), ns = u64(24), nr = u64(32), ni = u64(40), mc = u64(96);   // header fields: see ElfImage::loadBoot
+    if (ns > 64 || mc > kMaxModules || ni > 100000 || nr > 4000000 || size > f.size()) { err = "boot file limits exceeded"; return {}; }
+    uint64_t pos = 104 + mc * 56;
+    const uint64_t nb = u64(pos); if (nb > ni) { err = "bad binding count"; return {}; }
+    pos += 8 + nb * 24;
+    const uint64_t image = f.size() - size;
+    for (uint64_t i = 0; i < ns; ++i, pos += 24) if (u64(pos + 16) & 1) code.push_back({image + u64(pos), u64(pos + 8)});
+    top = size;
+  } else {
+    if (f.size() < sizeof(Ehdr) || memcmp(f.data(), "\x7f" "ELF", 4)) { err = "not an ELF file"; return {}; }
+    Ehdr eh; memcpy(&eh, f.data(), sizeof eh);
+    for (unsigned i = 0; i < eh.phnum; ++i) {
+      const uint64_t at = eh.phoff + (uint64_t)i * eh.phentsize;
+      if (at + sizeof(Phdr) > f.size()) { err = "bad program headers"; return {}; }
+      Phdr ph; memcpy(&ph, f.data() + at, sizeof ph);
+      if (ph.type != PT_LOAD_) continue;
+      top = std::max(top, ph.vaddr + ph.memsz);
+      if (ph.flags & 1) code.push_back({ph.offset, ph.filesz});
+    }
+  }
+  std::vector<uint8_t> hit(candidates.size(), 0);
+  for (auto& r : code) {
+    if (r.offset > f.size() || r.size > f.size() - r.offset) { err = "segment outside the file"; return {}; }
+    for (uint64_t i = 0; i + 8 <= r.size; ++i) {
+      uint64_t v; memcpy(&v, f.data() + r.offset + i, 8);
+      for (size_t c = 0; c < candidates.size(); ++c) if (v - candidates[c] < top) hit[c] = 1;
+    }
+  }
+  std::vector<uint64_t> out;
+  for (size_t c = 0; c < candidates.size(); ++c) if (!hit[c]) out.push_back(candidates[c]);
+  return out;
+}
+
 const uint8_t* ElfImage::fileBytes(uint64_t vaddr, uint64_t len) const {
   for (auto& s : loads)
     if (vaddr >= s.vaddr && vaddr + len <= s.vaddr + s.filesz) return file.data() + s.offset + (vaddr - s.vaddr);
@@ -141,7 +184,7 @@ bool ElfImage::loadBoot(const std::string& bootPath, const std::string& ebootElf
   pos = 8;
   uint64_t size, entryOff, ns, nr, ni, caps, procparam, tls[4], mc;
   for (uint64_t* v : {&size, &entryOff, &ns, &nr, &ni, &caps, &procparam, &tls[0], &tls[1], &tls[2], &tls[3], &mc}) if (!u64(*v)) return false;
-  if (!size || size > (512u << 20) || !ns || ns > 64 || mc == 0 || mc > 16 || ni > 100000 || nr > 4000000) { err = "boot file limits exceeded"; return false; }
+  if (!size || size > (512u << 20) || !ns || ns > 64 || mc > kMaxModules || ni > 100000 || nr > 4000000) { err = "boot file limits exceeded"; return false; }
   struct Mod { uint64_t base, size, init, ta, tm, tf, tmod; };
   std::vector<Mod> mods(mc);
   for (auto& m : mods) for (uint64_t* v : {&m.base, &m.size, &m.init, &m.ta, &m.tm, &m.tf, &m.tmod}) if (!u64(*v)) return false;
@@ -175,6 +218,7 @@ bool ElfImage::loadBoot(const std::string& bootPath, const std::string& ebootElf
       }
     }
   }
+  if (names.size() != mods.size()) { err = "link.json next to the boot image names " + std::to_string(names.size()) + " modules, the image has " + std::to_string(mods.size()); return false; }
   std::vector<uint8_t> eb;
   std::vector<Phdr> ph;
   if (!readFile(ebootElf, eb)) { err = "cannot read " + ebootElf; return false; }
@@ -183,12 +227,13 @@ bool ElfImage::loadBoot(const std::string& bootPath, const std::string& ebootElf
   ModuleInfo main {"eboot", 0, 0, 0, 0, 0};
   main.init = entryOff;
   for (auto& p : ph) if (p.type == PT_GNU_EH_FRAME_) { main.ehFrameHdrVaddr = p.vaddr; main.ehFrameHdrSize = p.filesz; }
-  main.size = mods[0].base; // the eboot ends where the first module starts (the module table is in link order)
+  main.size = size; // the eboot ends where the first module starts, or with the image
+  for (auto& m : mods) main.size = std::min(main.size, m.base);
   ehFrameHdrVaddr = main.ehFrameHdrVaddr; ehFrameHdrSize = main.ehFrameHdrSize;
   modules.push_back(main);
   for (size_t m = 0; m < mods.size(); ++m) {
     ModuleInfo mi; mi.base = mods[m].base; mi.size = mods[m].size; mi.init = mods[m].init;
-    mi.name = m < names.size() ? names[m] : (m == 0 ? "libc.prx" : "libSceFios2.prx");
+    mi.name = names[m];
     std::vector<uint8_t> f; std::vector<Phdr> mp;
     if (!readFile(prxDir + "/" + mi.name, f)) { err = "cannot read " + prxDir + "/" + mi.name; return false; }
     if (!programHeaders(f, mp, err)) { err = mi.name + ": " + err; return false; }

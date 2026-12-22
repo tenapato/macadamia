@@ -13,9 +13,6 @@
 #include "compile.h"
 #include "bundle.h"
 #endif
-#ifdef BB_RECOMP_PLAYER
-#include "aot_json.h"
-#endif
 #include <chrono>
 #include <cerrno>
 #include <cinttypes>
@@ -30,16 +27,11 @@
 #endif
 
 static void usage() {
-  fputs("usage: bb-recomp --pkgs <folder with the game PKGs> --out <dir>    (player mode: one command, see --help-player)\n"
-        "       bb-recomp --elf <eboot.elf> [options]\n"
+  fputs("usage: macadamia-recomp --elf <eboot.elf> [options]\n"
         "  --boot <file>        boot-linked image (scripts/link_modules.py, out/boot-linked.bin): the eboot plus the linked\n"
         "                       system modules (libc.prx ...) at their image offsets, one image, one unit table. --elf then only\n"
         "                       supplies the eboot's program headers\n"
-        "  --prx-dir <dir>      where the .prx files of --boot are (default: <game>/sce_module next to out/)\n"
-        "  --game-dir <dir>     the game folder (eboot.bin, sce_module/, sce_sys/param.sfo): with --boot it stands in for --elf and --prx-dir (eboot.bin\n"
-        "                       and the .prx files are read for their program headers only), and with --so it also writes libbbaot.json (the format of\n"
-        "                       player mode) next to the .so: the whole phone build is --boot, --game-dir and --so (docs/NATIVE_CPU.md, \"On the phone\")\n"
-        "  --json <file>        where libbbaot.json goes (default: next to the .so); with --game-dir\n"
+        "  --prx-dir <dir>      where the module files of --boot are; link.json next to the boot image names them in link order\n"
         "  --progress           machine-readable lines on stdout: BBR-PROGRESS <stage> <done> <total>, BBR-ERROR <message>, BBR-DONE <exit status>\n"
         "  --resume             keep every finished shard (its object and a .stat file next to the .so) and reuse those a restart finds for the same inputs\n"
         "  --clean-work         after a successful build delete the work files next to the .so (objects, .stat files, the stub and helper objects)\n"
@@ -95,7 +87,10 @@ static void usage() {
         "  --manifest <file>    build manifest of an earlier build of this image (needs --resume): kept shards must match its object hashes, the library is checked against it\n"
         "  --manifest-out <file>  write the manifest of this build (needs --resume): shard keys, object and library SHA-256\n"
         "  --no-callee-saved    reload rbx, rbp, r12-r15 after calls too (default: the SysV callee-saved set is trusted)\n"
-        "  --ndk <dir>          Android NDK for --so\n"
+        "  --ndk <dir>          Android NDK for --so (release libraries)\n"
+        "  --llvm-bin <dir>     clang and ld.lld from this directory instead of an NDK. libm.so stays a DT_NEEDED entry and the compiler builtins stay\n"
+        "                       undefined: for tests on a computer, not for a library a phone loads\n"
+        "  --runtime-soname <name>  the library that provides the bbr_* functions (default libmacadamia_cpu.so)\n"
         "  --bundle-dir <dir>   self-contained build: the bundle directory (default: <exe>/../share/bb-recomp, if present)\n"
         "  --helpers-dir <dir>  the x87 helper sources (default: helpers of the build)\n"
         "  --stats <file>       also write the compile summary here\n", stderr);
@@ -173,7 +168,7 @@ int recompMain(int argc, char** argv) {
 }
 
 static int recompRun(int argc, char** argv) {
-  std::string elf = "out/eboot.elf", funcsFile, dumpArg, bootFile, prxDir, extraFile, gameDir, jsonFile;
+  std::string elf = "out/eboot.elf", funcsFile, dumpArg, bootFile, prxDir, extraFile;
   bool elfSet = false, baseSet = false, resume = false, cleanWork = false, printCatalogHash = false;
   uint64_t base = kDefaultLiftBase;  // see elf_image.h
   bool scanOnly = false, nice = true, dump = false, noSecondary = false, noDiscovery = false;
@@ -192,8 +187,6 @@ static int recompRun(int argc, char** argv) {
     if (is("--elf")) { elf = arg(); elfSet = true; }
     else if (is("--boot")) bootFile = arg();
     else if (is("--prx-dir")) prxDir = arg();
-    else if (is("--game-dir")) gameDir = arg();
-    else if (is("--json")) jsonFile = arg();
     else if (is("--progress")) {}   // handled by recompMain
     else if (is("--resume")) resume = true;
     else if (is("--clean-work")) cleanWork = true;
@@ -256,6 +249,8 @@ static int recompRun(int argc, char** argv) {
     else if (is("--manifest-out")) cc.manifestOut = arg();
     else if (is("--print-catalog-hash")) printCatalogHash = true;
     else if (is("--ndk")) cc.ndk = arg();
+    else if (is("--llvm-bin")) cc.llvmBin = arg();
+    else if (is("--runtime-soname")) cc.runtimeSoname = arg();
     else if (is("--bundle-dir")) cc.bundleDir = arg();
     else if (is("--helpers-dir")) cc.helpersDir = arg();
     else if (is("--stats")) cc.statsPath = arg();
@@ -277,28 +272,20 @@ static int recompRun(int argc, char** argv) {
   if (nice) setpriority(PRIO_PROCESS, 0, 19);
 #endif
   installStopHandlers();
-  // --game-dir: the game folder stands in for --elf and --prx-dir (the .prx files and eboot.bin are SELF files: their ELF program headers are read as they are).
-  if (!gameDir.empty()) {
-    while (gameDir.size() > 1 && (gameDir.back() == '/' || gameDir.back() == '\\')) gameDir.pop_back();
-    if (!bootFile.empty() && !elfSet) elf = gameDir + "/eboot.bin";
-    if (!bootFile.empty() && prxDir.empty()) prxDir = gameDir + "/sce_module";
-  }
-#ifdef BB_RECOMP_LLVM
-  const bool writesSo = !cc.soPath.empty();
-#else
-  const bool writesSo = false;
-#endif
-  if (!gameDir.empty() && !writesSo && !jsonFile.empty()) { bbrError("--json needs --so (the json describes the .so)"); return 2; }
-  if (!gameDir.empty() && bootFile.empty() && writesSo) { bbrError("--game-dir writes libbbaot.json for a --boot image: give --boot too"); return 2; }
-#ifndef BB_RECOMP_PLAYER
-  if (!gameDir.empty() && writesSo) { bbrError("this build cannot write libbbaot.json (--game-dir with --so)"); return 2; }
-#endif
   ElfImage img; std::string err;
   {
     // The default base is tried first; when its address range cannot be mapped (a different kernel layout), the fallbacks (see elf_image.h). A base given with --base is the only one.
     std::vector<uint64_t> bases {base};
     if (!baseSet) for (uint64_t b : kFallbackLiftBases) bases.push_back(b);
-    if (!bootFile.empty() && prxDir.empty()) { bbrError("--boot needs --game-dir <game folder> or --prx-dir <game folder>/sce_module"); return 1; }
+    if (!baseSet) {
+      // No plain constant of this program may look like an image address: take the first base its code has none for (elf_image.h).
+      std::string e;
+      const std::vector<uint64_t> safe = safeLiftBases(bootFile.empty() ? elf : bootFile, bases, e);
+      if (!e.empty()) { bbrError("%s", e.c_str()); return 1; }
+      if (safe.empty()) { bbrError("every default lift base has constants of this program in its window: choose one with --base"); return 1; }
+      if (safe[0] != bases[0]) printf("lift base %#" PRIx64 " skipped: the program has a constant in its window\n", bases[0]);
+      bases = safe;
+    }
     for (size_t bi = 0; bi < bases.size(); ++bi) {
       img = ElfImage(); err.clear();
       const bool ok = bootFile.empty() ? img.load(elf, bases[bi], err) : img.loadBoot(bootFile, elf, prxDir, bases[bi], err);
@@ -377,26 +364,6 @@ static int recompRun(int argc, char** argv) {
     if (!shardsSet && !cc.llPath.empty() && cc.objPath.empty() && cc.soPath.empty()) cc.shards = 1;
     cc.resume = resume;
     int rc = runCompile(img, funcs, cc);
-#ifdef BB_RECOMP_PLAYER
-    if (rc == 0 && writesSo && !gameDir.empty()) {
-      // libbbaot.json, as player mode writes it: the game's ids from sce_sys/param.sfo, the facts of the finished .so (read back and checked against the boot image).
-      bbrWork("json", 0, 1);
-      GameMeta meta; SoInfo so; uint64_t imageSize = 0;
-      std::string js = jsonFile;
-      if (js.empty()) { js = cc.soPath; if (js.size() > 3 && js.compare(js.size() - 3, 3, ".so") == 0) js.resize(js.size() - 3); js += ".json"; }
-      std::string e = readGameMeta(gameDir, meta);
-      if (e.empty()) {
-        uint64_t chash = 0; std::string ce; catalogHash(cc.variantPaths, chash, ce);
-        char hx[20]; snprintf(hx, sizeof hx, "%016" PRIx64, chash);
-        e = checkAndWriteAotJson(cc.soPath, bootFile, meta, js, so, imageSize, hx);
-      }
-      if (!e.empty()) { bbrError("%s", e.c_str()); rc = 1; }
-      else {
-        printf("%s: %s %s, version %s, ABI version %u, %" PRIu64 " units in %" PRIu64 " functions, image hash %s, %.2f MB\n", js.c_str(), meta.titleId.c_str(), meta.title.c_str(), meta.version.c_str(), so.abiVersion, so.unitCount, so.funcCount, hex16(so.imageHash).c_str(), so.size / 1048576.0);
-        bbrWork("json", 1, 1);
-      }
-    }
-#endif
     if (rc == 0 && cleanWork) for (const std::string& f : cc.workFiles) std::remove(f.c_str());
     return rc;
   }
@@ -404,24 +371,15 @@ static int recompRun(int argc, char** argv) {
   return runCensus(img, funcs, co);
 }
 
-// Player mode (player.cpp, BB_RECOMP_PLAYER): `bb-recomp --pkgs <folder> --out <dir>` (or --game <dump>) builds the runtime image and compiles it with
-// recompMain(). Started without arguments (a double click), or with --gui, the window opens (gui.cpp, BB_RECOMP_GUI); --cli forces the command line.
-#ifdef BB_RECOMP_PLAYER
-int playerMain(int argc, char** argv);
-#endif
-#ifdef BB_RECOMP_GUI
-#include "gui.h"
-#endif
 int main(int argc, char** argv) {
 #ifdef BBR_TOOL_VERSION
-  if (argc == 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-V"))) { printf("bb-recomp %s\n", BBR_TOOL_VERSION); return 0; }
-#endif
-#ifdef BB_RECOMP_GUI
-  if (argc == 1 || (argc >= 2 && (!strcmp(argv[1], "--gui") || !strcmp(argv[1], "--gui-selftest") || !strcmp(argv[1], "--about")))) return guiMain(argc, argv);
-#endif
-  if (argc >= 2 && !strcmp(argv[1], "--cli")) { --argc; ++argv; argv[0] = const_cast<char*>("bb-recomp"); }
-#ifdef BB_RECOMP_PLAYER
-  for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--game") || !strcmp(argv[i], "--pkgs") || !strcmp(argv[i], "--check-pkg") || !strcmp(argv[i], "--help-player") || !strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) return playerMain(argc, argv);
+  if (argc == 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-V"))) {
+    printf("Macadamia recompiler %s\n"
+           "A modified version of the Bloodborne Android Rebuild Tool 1.3.0 by ducvd89\n"
+           "(https://github.com/ducvd89/Bloodborne-android-rebuild-tool), not an official release of it.\n"
+           "Licence: GPL-3.0-or-later with the additional terms in ADDITIONAL_TERMS.md\n", BBR_TOOL_VERSION);
+    return 0;
+  }
 #endif
   return recompMain(argc, argv);
 }
