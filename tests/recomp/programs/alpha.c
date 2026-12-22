@@ -100,24 +100,44 @@ NOINLINE static u64 packed(void) {   // 128-bit integer SIMD
   return mix(mix(h, _mm_cvtsi128_si64(a)), _mm_extract_epi64(b, 1));
 }
 // Where x86 and ARM disagree: overflow of float to integer, NaN in min/max, the sign of the default NaN, denormals.
-NOINLINE static u64 corners(void) {
-  u64 h = 7;
+#define SAY(name, value) host_report("corner_" name, value)
+NOINLINE static void corners(void) {
   const double big = OPAQUE(1e300), nan = OPAQUE(__builtin_nan("")), zero = OPAQUE(0.0), one = OPAQUE(1.0), nz = OPAQUE(-0.0);
-  h = mix(h, _mm_cvttsd_si64(_mm_set_sd(big))); h = mix(h, (u32)_mm_cvttsd_si32(_mm_set_sd(-big))); h = mix(h, _mm_cvttsd_si64(_mm_set_sd(nan)));
-  h = mix(h, (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(2.5)))); h = mix(h, (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(3.5))));
-  h = mix(h, bits(_mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(nan), _mm_set_sd(one))))); h = mix(h, bits(_mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(one), _mm_set_sd(nan)))));
-  h = mix(h, bits(_mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(zero), _mm_set_sd(nz))))); h = mix(h, bits(_mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(nz), _mm_set_sd(zero)))));
-  h = mix(h, bits(zero / zero)); h = mix(h, bits(big * big - big * big)); h = mix(h, bits(OPAQUE(5e-324) * OPAQUE(0.5))); h = mix(h, bits(OPAQUE(2.3e-308) / OPAQUE(3.0)));
-  h = mix(h, bitsf((float)OPAQUE(1e-42))); h = mix(h, nan == nan); h = mix(h, nan < one); h = mix(h, !(nan >= one));
-  __m128 v = _mm_set_ps(1e20f, -1e20f, 1.5f, -1.5f); __m128i c = _mm_cvttps_epi32(v); h = mix(mix(h, _mm_cvtsi128_si64(c)), _mm_extract_epi64(c, 1));
+  SAY("trunc64_big", _mm_cvttsd_si64(_mm_set_sd(big))); SAY("trunc32_minus_big", (u32)_mm_cvttsd_si32(_mm_set_sd(-big))); SAY("trunc64_nan", _mm_cvttsd_si64(_mm_set_sd(nan)));
+  SAY("round_2.5", (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(2.5)))); SAY("round_3.5", (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(3.5))));
+  SAY("min_nan_one", bits(_mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(nan), _mm_set_sd(one))))); SAY("min_one_nan", bits(_mm_cvtsd_f64(_mm_min_sd(_mm_set_sd(one), _mm_set_sd(nan)))));
+  SAY("max_zero_nz", bits(_mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(zero), _mm_set_sd(nz))))); SAY("max_nz_zero", bits(_mm_cvtsd_f64(_mm_max_sd(_mm_set_sd(nz), _mm_set_sd(zero)))));
+  SAY("zero_over_zero", bits(zero / zero)); SAY("inf_minus_inf", bits(big * big - big * big)); SAY("nan_plus_one", bits(nan + one));
+  SAY("denormal_half", bits(OPAQUE(5e-324) * OPAQUE(0.5))); SAY("denormal_result", bits(OPAQUE(2.3e-308) / OPAQUE(3.0))); SAY("denormal_float", bitsf((float)OPAQUE(1e-42)));
+  SAY("nan_equal", nan == nan); SAY("nan_less", nan < one); SAY("nan_not_ge", !(nan >= one));
+  __m128 v = _mm_set_ps(1e20f, -1e20f, 1.5f, -1.5f); __asm__("" : "+x"(v)); __m128i c = _mm_cvttps_epi32(v); SAY("trunc_ps_low", _mm_cvtsi128_si64(c)); SAY("trunc_ps_high", _mm_extract_epi64(c, 1));
   const unsigned csr = _mm_getcsr();   // rounding toward minus infinity, then back
-  _mm_setcsr((csr & ~0x6000u) | 0x2000u); h = mix(h, bits(one / OPAQUE(3.0))); h = mix(h, (u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(-2.5)))); _mm_setcsr(csr);
-  return mix(h, bits(one / OPAQUE(3.0)));
+  _mm_setcsr((csr & ~0x6000u) | 0x2000u); const double down = OPAQUE(one / OPAQUE(3.0)); const u32 downInt = OPAQUE((u32)_mm_cvtsd_si32(_mm_set_sd(OPAQUE(-2.5)))); _mm_setcsr(csr);
+  SAY("round_down_third", bits(down)); SAY("round_down_-2.5", downInt); SAY("round_back_third", bits(one / OPAQUE(3.0))); SAY("mxcsr_control", csr & ~0x3fu);
 }
 NOINLINE static u64 x87(void) {   // values a double holds exactly: the recompiler keeps x87 registers as doubles
   long double s = 0; for (int i = 1; i <= 100; ++i) s += (long double)i * 0.5L; const double r = (double)(s * 4.0L - 1.0L);
   long double q = OPAQUE(81.0L); __asm__("fsqrt" : "+t"(q)); int64_t n = (int64_t)(q + 0.5L);
   return mix(mix(8, bits(r)), n);
+}
+// The same divisions and conversions in each rounding mode, with the mode changed between them: an optimiser that takes them for equal, or moves one
+// across a change, gives the wrong digits. Then half floats, whose instruction carries a rounding mode of its own.
+__attribute__((target("f16c"))) NOINLINE static void rounding(void) {
+  static const char* const names[4] = {"rounding_near", "rounding_down", "rounding_up", "rounding_zero"};
+  const unsigned csr = _mm_getcsr(); u64 h[4] = {15, 15, 15, 15};
+  double a[8], b[8]; for (int i = 0; i < 8; ++i) { a[i] = (double)(int64_t)next(); b[i] = (double)(int64_t)(next() | 1); }
+  for (int i = 0; i < 64; ++i) {
+    const int m = i & 3; const double x = a[i & 7], y = b[i >> 3]; u64 q, n, f;
+    _mm_setcsr((csr & ~0x6000u) | (u32)m << 13);
+    q = bits(x / y); n = (u64)_mm_cvtsd_si64(_mm_set_sd(x / 0x1p40)); f = bitsf((float)x);
+    _mm_setcsr(csr);
+    h[m] = mix(mix(mix(h[m], q), n), f); h[0] = mix(h[0], bits(x / y));
+  }
+  for (int m = 0; m < 4; ++m) host_report(names[m], h[m]);
+  const __m128 v = OPAQUE(_mm_set_ps(1.0003f, -1.0003f, 65519.0f, 1e-7f));
+  host_report("half_near", _mm_cvtsi128_si64(_mm_cvtps_ph(v, 0))); host_report("half_down", _mm_cvtsi128_si64(_mm_cvtps_ph(v, 1)));
+  host_report("half_up", _mm_cvtsi128_si64(_mm_cvtps_ph(v, 2))); host_report("half_zero", _mm_cvtsi128_si64(_mm_cvtps_ph(v, 3)));
+  host_report("half_back", bitsf(_mm_cvtss_f32(_mm_div_ss(_mm_set_ss(OPAQUE(1.0f)), _mm_set_ss(OPAQUE(3.0f))))));
 }
 static u64 shared[2] __attribute__((aligned(16)));
 NOINLINE static u64 atomics(void) {
@@ -141,15 +161,16 @@ NOINLINE static u64 strings(void) {   // rep string instructions, in both direct
   u64 h = 10; for (int i = 0; i < 4000; i += 7) { u64 v; __builtin_memcpy(&v, copy + i, 8); h = mix(h, v); }
   return h;
 }
-__attribute__((target("sse4.2"))) NOINLINE static u64 sse42(void) {   // string compares and crc32
-  u64 h = 14;
+__attribute__((target("sse4.2"))) NOINLINE static void sse42(void) {   // string compares and crc32, one result for each form
+  u64 h[8]; for (int k = 0; k < 8; ++k) h[k] = 14;
   for (int i = 0; i < 300; ++i) {
     __m128i a = _mm_and_si128(_mm_set_epi64x(next(), next()), _mm_set1_epi8(7)), b = _mm_and_si128(_mm_set_epi64x(next(), next()), _mm_set1_epi8(7));
-    h = mix(h, _mm_cmpistri(a, b, 0x00)); h = mix(h, _mm_cmpistri(a, b, 0x0c)); h = mix(h, _mm_cmpistrc(a, b, 0x18)); h = mix(h, _mm_cmpistrz(a, b, 0x08));
-    h = mix(h, _mm_cmpestri(a, i & 15, b, 16 - (i & 7), 0x44)); h = mix(h, _mm_cvtsi128_si64(_mm_cmpistrm(a, b, 0x40)));
-    h = mix(h, _mm_crc32_u64(h, next())); h = mix(h, _mm_crc32_u8((u32)h, (uint8_t)i));
+    h[0] = mix(h[0], _mm_cmpistri(a, b, 0x00)); h[1] = mix(h[1], _mm_cmpistri(a, b, 0x0c)); h[2] = mix(h[2], _mm_cmpistrc(a, b, 0x18)); h[3] = mix(h[3], _mm_cmpistrz(a, b, 0x08));
+    h[4] = mix(h[4], _mm_cmpestri(a, i & 15, b, 16 - (i & 7), 0x44)); h[5] = mix(h[5], _mm_cvtsi128_si64(_mm_cmpistrm(a, b, 0x40)));
+    h[6] = mix(h[6], _mm_crc32_u64(h[6], next())); h[7] = mix(h[7], _mm_crc32_u8((u32)h[7], (uint8_t)i));
   }
-  return h;
+  host_report("cmpistri_any", h[0]); host_report("cmpistri_ordered", h[1]); host_report("cmpistrc_each", h[2]); host_report("cmpistrz_each", h[3]);
+  host_report("cmpestri_ranges", h[4]); host_report("cmpistrm_mask", h[5]); host_report("crc32_u64", h[6]); host_report("crc32_u8", h[7]);
 }
 // 0x3a7700000002 is a plain number that looks like an address of this image at the recompiler's first lift base.
 NOINLINE static u64 lookalike(u64 x) { return (x ^ 0x3a7700000002ull) + 0x3a7700000100ull; }
@@ -157,8 +178,8 @@ NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h)
 
 EXPORT void _start(void) {
   host_report("integers", integers()); host_report("carry", carry()); host_report("switches", switches(5000)); host_report("indirect", indirect());
-  host_report("ackermann", ackermann(2, 300)); host_report("vectors", vectors()); host_report("packed", packed()); host_report("corners", corners());
-  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); host_report("sse42", sse42()); host_report("lookalike", lookalike(OPAQUE(77ull)));
+  host_report("ackermann", ackermann(2, 300)); host_report("vectors", vectors()); host_report("packed", packed()); corners(); rounding();
+  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); sse42(); host_report("lookalike", lookalike(OPAQUE(77ull)));
   host_report("stack_args", sum7(next(), next(), next(), next(), next(), next(), next(), next()));
   host_report("host_int", host_mix(1, next(), 3, next(), 5, next())); host_report("host_float", bits(host_scale(OPAQUE(1.1), 3.7)));
   host_report_mem("mem_floats", fb, sizeof fb); host_report_mem("mem_copy", copy, sizeof copy);

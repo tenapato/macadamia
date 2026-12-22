@@ -149,6 +149,8 @@ struct Lower {
   void flagsInit();
   void spill(bool flags);                 // store the dirty registers (and the flags when asked)
   void fill();
+  void reloadCalleeSaved(Value* expectedRsp); // after a call: another guest frame may have come back here (a fiber switch)
+  void roundingBarrier();                 // no floating-point operation moves across this point
   Value* loadRegValue(unsigned cls, unsigned reg);
 
   // ---- control flow

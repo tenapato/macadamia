@@ -3,6 +3,7 @@
 // lower_ops.cpp, vector and FP ops in lower_vector.cpp.
 #include "lower_impl.h"
 
+#include <llvm/IR/InlineAsm.h>
 #include <llvm/IR/MDBuilder.h>
 #include <llvm/IR/Verifier.h>
 
@@ -439,6 +440,40 @@ void Lower::fill() {
     if (xmmUsed[i]) B.CreateStore(B.CreateAlignedLoad(V128, gep(offsetof(Core::CPUState, xmm.sse.data) + 16 * i), Align(16)), xmm[i]);
 }
 
+// rip is the return address, but that does not prove it is this call that returned: two fibers may wait at the same call, each on its own stack,
+// and the host frame that sees the address first takes the return. The code that follows is right for both, the values fill() keeps are not:
+// rbx, rbp and r12-r15 are those of the other fiber. The stack pointer tells the frames apart.
+void Lower::reloadCalleeSaved(Value* expectedRsp) {
+  if (!m.O.calleeSaved) return;
+  constexpr unsigned saved[] = {3, 5, 12, 13, 14, 15};
+  if (std::none_of(std::begin(saved), std::end(saved), [&](unsigned i) { return gprUsed[i]; })) return;
+  auto* other = newBB("otherframe");
+  auto* cont = newBB("frameok");
+  Value* rsp = B.CreateAlignedLoad(I64, gep(offsetof(Core::CPUState, gregs) + 8 * 4), Align(8));
+  auto* br = B.CreateCondBr(B.CreateICmpNE(rsp, expectedRsp), other, cont);
+  br->setMetadata(LLVMContext::MD_prof, MDBuilder(C).createBranchWeights(1, 4000));
+  B.SetInsertPoint(other);
+  for (unsigned i : saved)
+    if (gprUsed[i]) B.CreateStore(B.CreateAlignedLoad(I64, gep(offsetof(Core::CPUState, gregs) + 8 * i), Align(8)), gpr[i]);
+  B.CreateBr(cont);
+  B.SetInsertPoint(cont);
+}
+
+// LLVM takes floating-point operations for pure functions of their operands: it may move one across a call that changes the rounding mode or the
+// flushing of denormals. So every value that is live here goes through an empty asm statement: what is computed before stays before (the asm
+// needs it), what uses it later stays later. The registers are in the context at this point (the callers spill and reload them).
+void Lower::roundingBarrier() {
+  auto pass = [&](Value* v, const char* constraints) {
+    return B.CreateCall(InlineAsm::get(FunctionType::get(v->getType(), {v->getType()}, false), "", constraints, true), {v});
+  };
+  for (uint32_t id = 0; id < val.size(); ++id) {
+    if (!val[id] || regionOf[id] != curRegion || !isa<Instruction>(val[id])) continue;
+    if (val[id]->getType()->isIntegerTy(64)) val[id] = pass(val[id], "=r,0");
+    else if (val[id]->getType() == V128) val[id] = pass(val[id], m.O.aarch64 ? "=w,0" : "=x,0");
+  }
+  B.CreateCall(InlineAsm::get(FunctionType::get(m.Void, {Ptr}, false), "", "r,~{memory}", true), {S});
+}
+
 // Every used register from the context (after a hook callback, which may have changed any of them, callee-saved ones included).
 void Lower::fillAll() {
   for (unsigned i = 0; i < NumStaticGPR; ++i) {
@@ -548,6 +583,7 @@ void Lower::emitExit(Ref node, const IR::IROp_ExitFunction* op) {
     Value* retAddr = A(op->CallReturnAddress);
     ++res->callExits;
     spill(m.O.storeFlagsAtCalls);
+    Value* rspAfter = gprUsed[4] ? B.CreateAdd(B.CreateLoad(I64, gpr[4]), c64(8)) : nullptr; // the return address is pushed already
     if (direct) {
       ++res->directCalls;
       B.CreateCall(m.unitFn(vaddr), {S});
@@ -574,6 +610,7 @@ void Lower::emitExit(Ref node, const IR::IROp_ExitFunction* op) {
       unwound();
       B.SetInsertPoint(ok);
       fill();
+      if (rspAfter) reloadCalleeSaved(rspAfter);
       fd = FlagDesc{};
       B.CreateBr(bbOf[op->CallReturnBlock.ID().Value]);
     } else {

@@ -290,6 +290,8 @@ variant, the `BB_AOT_FALLBACK_RANGES`, `BB_AOT_TRACE` fallback traces and the fr
   2. After the call returns, compare `s->rip == retaddr`. If equal, branch to `retblock`. If not
      (longjmp, an exception, or a callee that returned elsewhere), store state and `return` from
      this unit with `s->rip` as is. The caller's own check then propagates the return outward.
+     When rip matches but `rsp` is not what this call leaves, another guest frame came back here (two
+     fibers waiting at the same call): rbx, rbp and r12-r15 are then reloaded from `s` too.
      Each level unwinds until a frame's expected return matches, so setjmp/longjmp resume in the
      right frame naturally. The outermost entry (`guest_cpu_call`, a thread start) runs the
      dispatcher loop from `s->rip` when the return is not its sentinel.

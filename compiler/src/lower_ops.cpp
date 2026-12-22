@@ -694,7 +694,11 @@ bool Lower::emitScalarOp(Ref node, IR::IROp_Header* op) {
   case OP_PROCESSORID: def(node, B.CreateCall(m.helper("bbr_processor_id", I64, {}), {})); return true;
   case OP_SETROUNDINGMODE: {
     auto* o = op->C<IROp_SetRoundingMode>();
+    spill(true);
+    roundingBarrier();
     B.CreateCall(m.helper("bbr_set_rounding", m.Void, {I64, I64, I64}), {A(o->RoundMode), A(o->MXCSR), c64(o->SetDAZ)});
+    roundingBarrier();
+    fillAll();
     return true;
   }
   case OP_FENCE: {
@@ -823,7 +827,7 @@ bool Lower::emitExtraOp(Ref node, IR::IROp_Header* op) {
   case OP_CRC32: {
     auto* o = op->C<IROp_CRC32>();
     const unsigned sb = static_cast<unsigned>(o->SrcSize) * 8;
-    Value* acc = tr(A(o->Src1), sb == 64 ? 64 : 32);
+    Value* acc = tr(A(o->Src1), sb == 64 && !m.O.aarch64 ? 64 : 32); // crc32cx takes a 32-bit accumulator, x86's 64-bit form a 64-bit one
     Value* d = tr(A(o->Src2), sb);
     Value* r;
     if (m.O.aarch64) {
@@ -908,8 +912,16 @@ bool Lower::emitExtraOp(Ref node, IR::IROp_Header* op) {
     return true;
   }
   case OP_GETROUNDINGMODE: def(node, B.CreateCall(m.helper("bbr_get_rounding", I64, {}), {})); return true;
-  case OP_PUSHROUNDINGMODE: def(node, B.CreateCall(m.helper("bbr_push_rounding", I64, {I64}), {c64(op->C<IROp_PushRoundingMode>()->RoundMode)})); return true;
-  case OP_POPROUNDINGMODE: B.CreateCall(m.helper("bbr_pop_rounding", m.Void, {I64}), {A(op->C<IROp_PopRoundingMode>()->FPCR)}); return true;
+  case OP_PUSHROUNDINGMODE:   // (between push and pop there is one operation on SSA values: no register needs to be in the context)
+    roundingBarrier();
+    def(node, B.CreateCall(m.helper("bbr_push_rounding", I64, {I64}), {c64(op->C<IROp_PushRoundingMode>()->RoundMode)}));
+    roundingBarrier();
+    return true;
+  case OP_POPROUNDINGMODE:
+    roundingBarrier();
+    B.CreateCall(m.helper("bbr_pop_rounding", m.Void, {I64}), {A(op->C<IROp_PopRoundingMode>()->FPCR)});
+    roundingBarrier();
+    return true;
   default: return false;
   }
 }

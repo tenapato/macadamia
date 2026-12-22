@@ -108,9 +108,14 @@ def reference(program):
     REFERENCE[program] = got
 
 
+# x86's own NaN (0/0) has its sign bit set, ARM's has not, and CPUs without FEAT_AFP (the Thor's) cannot change that: correcting it would cost
+# instructions after every float operation. A program sees it only when it looks at the bits. Exact values: anything else still fails.
+KNOWN = {k: ('fff8000000000000', '7ff8000000000000') for k in ('corner_zero_over_zero', 'corner_inf_minus_inf')}
+
+
 def differences(program, r):
     got, done = values(r)
-    want = REFERENCE[program]
+    want = {k: KNOWN[k][1] if KNOWN.get(k, ('',))[0] == v else v for k, v in REFERENCE[program].items()}
     bad = [f'{k}: expected {v}, got {got.get(k, "nothing")}' for k, v in want.items() if got.get(k) != v]
     if not done:
         bad.append(f'the program stopped with status {r.returncode}: {(r.stderr or r.stdout).strip()[-400:]}')
@@ -125,7 +130,8 @@ def judge(program, r, unordered=False):
         note = f', {int(stale[0].split("got ")[1], 16)} stale reads as expected' if stale and 'nothing' not in stale[0] else ', no reordering seen'
     if bad:
         raise Failed('\n'.join(bad))
-    return f'{len(REFERENCE[program])} values checked{note}'
+    known = sum(KNOWN.get(k, ('',))[0] == v for k, v in REFERENCE[program].items())
+    return f'{len(REFERENCE[program])} values checked{note}' + (f', {known} with a known difference' if known else '')
 
 
 def mac_run(program, lib):

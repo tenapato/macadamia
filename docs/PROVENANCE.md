@@ -19,6 +19,10 @@ This is a modified version of the Rebuild Tool, not an official release of it. `
 - x86 memory ordering is on by default (`--tso=full`). It was off.
 - `--llvm-bin` links without an Android NDK, for tests only. `--runtime-soname` names the runtime library.
 
+- Three wrong translations fixed, each found by comparing with the original x86-64 code (`tests/recomp`):
+  - A return is matched by its address and its stack. Two fibers waiting at the same call no longer get each other's saved registers.
+  - Floating-point operations no longer move across a change of the rounding mode.
+  - `crc32` with a 64-bit operand passes a 32-bit accumulator on ARM64.
 - `arm64/build-android.sh` builds the compiler for the phone on a Mac. It replaces the Linux scripts `arm64/build.sh` and `package-android.sh`.
 
 Not adapted yet: the documents in `compiler/docs/` and `compiler/README.md`, which still
