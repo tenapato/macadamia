@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Recompiler tests on an Apple Silicon Mac: synthetic PS4 programs, original x86-64 code against recompiled ARM64 code.
 
-    tests/recomp/run.py [--recomp build/compiler/macadamia-recomp] [--work build/recomp-tests] [-v]
+    tests/recomp/run.py [--recomp build/compiler/macadamia-recomp] [--work build/recomp-tests] [--no-reference] [--device] [--bench] [-v]
+
+--device repeats the tests on a phone connected with adb: the phone recompiles the programs itself (compiler/arm64/build-android.sh builds the
+compiler for it) and runs the result. --bench measures speed, on the phone too with --device.
 
 Needs Homebrew's llvm and lld, the Xcode command line tools and Rosetta. No game files are used.
 """
@@ -21,6 +24,8 @@ ap.add_argument('--recomp', type=Path, default=ROOT / 'build/compiler/macadamia-
 ap.add_argument('--work', type=Path, default=ROOT / 'build/recomp-tests')
 ap.add_argument('-v', '--verbose', action='store_true')
 ap.add_argument('--no-reference', action='store_true', help='do not run the x86-64 code (no Rosetta): the recompiled builds are only compared with each other')
+ap.add_argument('--device', action='store_true', help='also recompile and run on the phone connected with adb')
+ap.add_argument('--bench', action='store_true', help='measure the speed of recompiled code')
 args = ap.parse_args()
 W = args.work.resolve()
 RECOMP = args.recomp.resolve()
@@ -103,30 +108,37 @@ def reference(program):
     REFERENCE[program] = got
 
 
-def compare(program, lib):
-    r = run([W / 'host-arm64', W / program / 'image.bin', lib], ok=False, timeout=20)
+def differences(program, r):
     got, done = values(r)
     want = REFERENCE[program]
-    bad = [f'{k}: x86-64 {v}, recompiled {got.get(k, "missing")}' for k, v in want.items() if got.get(k) != v]
-    if not done and r.returncode:
-        bad.append(f'the program stopped with status {r.returncode}: {r.stderr.strip()[-400:]}')
-    return bad, len(want)
+    bad = [f'{k}: expected {v}, got {got.get(k, "nothing")}' for k, v in want.items() if got.get(k) != v]
+    if not done:
+        bad.append(f'the program stopped with status {r.returncode}: {(r.stderr or r.stdout).strip()[-400:]}')
+    return bad
+
+
+def judge(program, r, unordered=False):
+    bad, note = differences(program, r), ''
+    if unordered:  # a build without memory ordering may read stale data: reported, not a failure
+        stale = [b for b in bad if b.startswith('order_stale_reads')]
+        bad = [b for b in bad if b not in stale]
+        note = f', {int(stale[0].split("got ")[1], 16)} stale reads as expected' if stale and 'nothing' not in stale[0] else ', no reordering seen'
+    if bad:
+        raise Failed('\n'.join(bad))
+    return f'{len(REFERENCE[program])} values checked{note}'
+
+
+def mac_run(program, lib):
+    return run([W / 'host-arm64', W / program / 'image.bin', lib], ok=False, timeout=30)
 
 
 def check_program(program, tag, *options, elf=False, unordered=False):
     lib = recompile(program, tag, *options, elf=elf)
-    bad, n = compare(program, lib)
-    note = ''
-    if unordered:  # a build without memory ordering may read stale data: reported, not a failure
-        stale = [b for b in bad if b.startswith('order_stale_reads')]
-        bad = [b for b in bad if b not in stale]
-        note = ', out of order as expected: ' + stale[0].split('recompiled ')[1].lstrip('0') + ' (hex) stale reads' if stale else ', no reordering seen'
-    if bad:
-        raise Failed('\n'.join(bad))
+    text = judge(program, mac_run(program, lib), unordered)
     traps = re.search(r'units with bbr_trap \(unsupported ops\): (\d+)', (lib.parent / 'stats.txt').read_text())
     if not traps or int(traps[1]):
         raise Failed('some code was not translated, see ' + str(lib.parent / 'stats.txt'))
-    return f'{n} values checked{note}'
+    return text
 
 
 def check_bases():
@@ -148,7 +160,7 @@ def check_repeat():
 def check_lookalike():
     """alpha holds a number that looks like an image address at the first lift base. Forcing that base must break it (or this test proves nothing);
     the recompiler must avoid it by itself."""
-    bad, _ = compare('alpha', recompile('alpha', 'lookalike', '--base', '3a7700000000'))
+    bad = differences('alpha', mac_run('alpha', recompile('alpha', 'lookalike', '--base', '3a7700000000')))
     if [b.split(':')[0] for b in bad] != ['lookalike']:
         raise Failed(f'expected only "lookalike" to differ at the bad base, got {bad}')
     if 'skipped' not in run([RECOMP, '--elf', W / 'alpha.elf', '--scan', '--no-nice']).stdout:
@@ -176,19 +188,85 @@ def check_core():
     return f'{len(core)} files clean'
 
 
+# ---------------------------------------------------------------- the phone
+NDK = ROOT / 'compiler/.local-deps/android/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64/bin'
+PHONE_TOOL = ROOT / 'compiler/out/android'
+THERE = '/data/local/tmp/macadamia'
+NDK_CXX = [NDK / 'clang++', '--target=aarch64-linux-android30', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static-libstdc++']
+
+
+def shell(command, ok=True, timeout=120):
+    return run(['adb', 'shell', command], ok=ok, timeout=timeout)
+
+
+def setup_phone():
+    state = run(['adb', 'get-state'], ok=False)
+    if state.stdout.strip() != 'device':
+        raise Failed('no phone: connect it with USB debugging on, and accept the prompt on its screen (adb says: ' + (state.stderr or state.stdout).strip() + ')')
+    if not (PHONE_TOOL / 'macadamia-recomp').exists():
+        raise Failed('run compiler/arm64/build-android.sh first')
+    d = W / 'phone'
+    d.mkdir(exist_ok=True)
+    run([*NDK_CXX, '-fPIC', '-shared', '-Wl,-soname,libmacadamia_cpu.so', HERE / 'host/host.cpp', '-o', d / 'libmacadamia_cpu.so'])
+    run([*NDK_CXX, HERE / 'host/launcher.cpp', '-L', d, '-lmacadamia_cpu', '-o', d / 'host-android'])
+    shell(f'mkdir -p {THERE}/images {THERE}/out')
+    run(['adb', 'push', '--sync', PHONE_TOOL / 'macadamia-recomp', PHONE_TOOL / 'bundle', d / 'host-android', d / 'libmacadamia_cpu.so', W / 'alpha', W / 'beta', W / 'bench',
+         *(W / f for f in ('alpha.elf', 'beta.elf', 'bench.elf', 'nutKit.prx', 'shapes.prx')), THERE])
+    shell(f'chmod 755 {THERE}/macadamia-recomp {THERE}/host-android')
+    info = shell('getprop ro.product.model; getprop ro.soc.model; getprop ro.build.version.release; uname -r; getconf PAGE_SIZE').stdout.split('\n')
+    print('phone:', ', '.join(x for x in info if x))
+
+
+def phone_library(program, tag, *options):
+    lib = f'{THERE}/out/{program}-{tag}.so'
+    shell(f'cd {THERE} && ./macadamia-recomp --elf {program}.elf --boot {program}/image.bin --prx-dir . --so {lib} --bundle-dir {THERE}/bundle --stats {lib}.txt '
+          f'--clean-work {" ".join(options)} > {lib}.log 2>&1 || (tail -5 {lib}.log; false)')
+    return lib
+
+
+def phone_run(program, lib):
+    return shell(f'cd {THERE} && LD_LIBRARY_PATH={THERE} ./host-android {program}/image.bin {lib}', ok=False, timeout=60)
+
+
+def check_phone(program, tag, *options, unordered=False):
+    r = phone_run(program, phone_library(program, tag, *options))
+    return judge(program, r, unordered)
+
+
+# ---------------------------------------------------------------- speed
+def bench(where, compile_, run_):
+    columns = {}
+    for level in ('full', 'mono', 'off'):
+        lib = compile_('bench', 'bench-' + level, '--tso=' + level, '-O2')
+        got, done = values(run_('bench', lib))
+        if not done:
+            raise Failed(f'bench did not finish with --tso={level}')
+        columns[level] = got
+    results = [{k: v for k, v in c.items() if not k.startswith('ns_')} for c in columns.values()]
+    if any(r != results[0] for r in results):
+        raise Failed('the benchmark gives different results at different ordering levels')
+    print(f'\n{where}: milliseconds per kernel (best of 25), by memory ordering')
+    print(f"  {'':10}{'full':>9}{'mono':>9}{'off':>9}   cost of full over off")
+    for k in results[0]:
+        ms = [int(columns[c]['ns_' + k], 16) / 1e6 for c in columns]
+        print(f'  {k:10}' + ''.join(f'{x:9.3f}' for x in ms) + f'   {100 * (ms[0] / ms[2] - 1):+.0f} %')
+
+
 def main():
     W.mkdir(parents=True, exist_ok=True)
     TOOLS.mkdir(exist_ok=True)
     for name, target in (('clang', LLVM / 'clang'), ('ld.lld', LLD / 'ld.lld')):
         if not (TOOLS / name).exists():
             (TOOLS / name).symlink_to(target)
-    sources = ['alpha.c', 'beta_main.c', 'beta_kit.c', 'beta_kit_asm.S', 'beta_shapes.c']
+    sources = ['bench.c', 'alpha.c', 'beta_main.c', 'beta_kit.c', 'beta_kit_asm.S', 'beta_shapes.c']
     parallel([(host, a) for a in ('arm64', 'x86_64')[:1 if args.no_reference else 2]] + [(compile_c, s) for s in sources])
     link('alpha.elf', 'alpha.c')
+    link('bench.elf', 'bench.c')
     link('beta.elf', 'beta_main.c', extra=['--image-base=0x40000'])
     link('nutKit.prx', 'beta_kit.c', 'beta_kit_asm.S', shared=True)
     link('shapes.prx', 'beta_shapes.c', shared=True)
     image('alpha', 0, 'alpha.elf')
+    image('bench', 0, 'bench.elf')
     image('beta', 0x230000, 'beta.elf', 'shapes.prx', 'nutKit.prx')
     parallel([(reference, p) for p in ('alpha', 'beta')])
 
@@ -215,11 +293,29 @@ def main():
         except (Failed, subprocess.TimeoutExpired) as e:
             return name, False, str(e)
 
-    failed = 0
-    for name, ok, text in parallel([(one, t) for t in tests]):
-        failed += not ok
-        print(('ok    ' if ok else 'FAIL  ') + name + ('  (' + text + ')' if ok else '\n      ' + text.replace('\n', '\n      ')))
-    print(f'{len(tests) - failed} of {len(tests)} passed' + (', WITHOUT the x86-64 reference' if args.no_reference else ''))
+    def report(results):
+        failed = 0
+        for name, ok, text in results:
+            failed += not ok
+            print(('ok    ' if ok else 'FAIL  ') + name + ('  (' + text + ')' if ok else '\n      ' + text.replace('\n', '\n      ')))
+        print(f'{len(results) - failed} of {len(results)} passed' + (', WITHOUT the x86-64 reference' if args.no_reference else ''))
+        return failed
+
+    failed = report(parallel([(one, t) for t in tests]))
+    if args.device:
+        setup_phone()
+        failed += report([one(t) for t in [
+            ('phone, alpha', check_phone, 'alpha', 'o1', {}),
+            ('phone, alpha -O2', check_phone, 'alpha', 'o2', '-O2', {}),
+            ('phone, beta', check_phone, 'beta', 'o1', '--resume-entries', {}),
+            ('phone, beta -O2', check_phone, 'beta', 'o2', '--resume-entries', '-O2', {}),
+            ('phone, beta, compiler ordering only', check_phone, 'beta', 'mono', '--resume-entries', '--tso=mono', dict(unordered=True)),
+            ('phone, beta, strictest ordering', check_phone, 'beta', 'strict', '--resume-entries', '--tso=paranoid', {}),
+        ]])
+    if args.bench:
+        bench('this Mac', recompile, mac_run)
+        if args.device:
+            bench('the phone', phone_library, phone_run)
     for program in REFERENCE if args.verbose else ():
         print(program, *(f'  {k} {v}' for k, v in REFERENCE[program].items()), sep='\n')
     return 1 if failed else 0

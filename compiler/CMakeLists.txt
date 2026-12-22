@@ -37,6 +37,7 @@ set(BB_RECOMP_EARLY_LIBS_DIR "" CACHE PATH "directory with libc-early.a and libm
 # Android NDK (arm64/build.sh android): -DBB_RECOMP_TOOLCHAIN_FILE=<NDK>/build/cmake/android.toolchain.cmake, a dynamically linked bionic PIE, libc++ static
 set(BB_ANDROID_PLATFORM "android-30" CACHE STRING "ANDROID_PLATFORM of the NDK build (the API level the executable needs at least)")
 set(BB_RECOMP_LLD_INCLUDE "" CACHE PATH "include directory of LLD's headers when LLVM is a build tree (Windows build)")
+set(BB_RECOMP_MIMALLOC_DIR "" CACHE PATH "mimalloc source directory: its allocator replaces operator new/delete (Android build)")
 set(BB_RECOMP_JOBS 22 CACHE STRING "Parallel jobs for the inner FEX build (2 of 24 cores stay free)")
 set(BB_RECOMP_SANITIZE "" CACHE STRING "sanitizers for bb-recomp and the test tools only, e.g. address,undefined (FEXCore itself is not instrumented)")
 if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)")
@@ -77,7 +78,7 @@ if(BB_RECOMP_TOOLCHAIN_FILE)
   endif()
 endif()
 # macOS (Apple Silicon): FEX's front end is built natively for arm64; macos/compat stands in for the few Linux headers it includes.
-if(APPLE)
+if(APPLE AND NOT BB_RECOMP_TOOLCHAIN_FILE)
   set(BB_MAC_FLAGS "-isystem ${CMAKE_CURRENT_LIST_DIR}/macos/compat -include ${CMAKE_CURRENT_LIST_DIR}/macos/compat/prelude.h")
   if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 14.4)   # os_sync_wait_on_address (macos/compat/linux_syscall.c)
@@ -110,7 +111,7 @@ ExternalProject_Add(fex
     -DCMAKE_PROJECT_FEX_INCLUDE=${CMAKE_CURRENT_LIST_DIR}/fex_project.cmake
     -DBB_RECOMP_DIR=${CMAKE_CURRENT_LIST_DIR}
     -DBB_RECOMP_NO_X86=${BB_RECOMP_NO_X86} -DBB_RECOMP_BUNDLED=${BB_RECOMP_BUNDLED} -DBB_RECOMP_VERSION=${BB_RECOMP_VERSION}
-    "-DBB_RECOMP_LLVM_DIR=${BB_RECOMP_LLVM_DIR}" "-DBB_RECOMP_DEPS_PREFIX=${BB_RECOMP_DEPS_PREFIX}" "-DBB_RECOMP_LLD_INCLUDE=${BB_RECOMP_LLD_INCLUDE}" "-DBB_RECOMP_EARLY_LIBS_DIR=${BB_RECOMP_EARLY_LIBS_DIR}"
+    "-DBB_RECOMP_LLVM_DIR=${BB_RECOMP_LLVM_DIR}" "-DBB_RECOMP_DEPS_PREFIX=${BB_RECOMP_DEPS_PREFIX}" "-DBB_RECOMP_LLD_INCLUDE=${BB_RECOMP_LLD_INCLUDE}" "-DBB_RECOMP_EARLY_LIBS_DIR=${BB_RECOMP_EARLY_LIBS_DIR}" "-DBB_RECOMP_MIMALLOC_DIR=${BB_RECOMP_MIMALLOC_DIR}"
     -DBB_RECOMP_SANITIZE=${BB_RECOMP_SANITIZE} -DBB_RECOMP_LLVM=${BB_RECOMP_LLVM} -DBB_RECOMP_MARCH=${BB_RECOMP_MARCH} -DBB_RECOMP_NASM=${BB_RECOMP_NASM}
   BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target ${BB_TARGETS} --parallel ${BB_RECOMP_JOBS}
   INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different ${BB_BUILT_FILES} ${CMAKE_BINARY_DIR}

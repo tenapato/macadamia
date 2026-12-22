@@ -14,6 +14,8 @@ double host_scale(double a, double b);
 u64 host_callback(u64 (*fn)(u64), u64 arg);        // calls back into guest code
 void host_threads(void (*fn)(u64), u64 count);     // runs fn(0..count-1), each on its own thread, and joins them
 
+u64 host_clock(void);                               // nanoseconds
+
 #define NOINLINE __attribute__((noinline))
 #define EXPORT __declspec(dllexport)   // how code for the PS4 exports a symbol: default visibility is not enough for this target
 static inline u64 mix(u64 h, u64 v) { h ^= v; h *= 0x100000001b3ull; return h ^ (h >> 29); }

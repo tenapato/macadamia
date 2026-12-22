@@ -19,7 +19,9 @@ This is a modified version of the Rebuild Tool, not an official release of it. `
 - x86 memory ordering is on by default (`--tso=full`). It was off.
 - `--llvm-bin` links without an Android NDK, for tests only. `--runtime-soname` names the runtime library.
 
-Not adapted yet: `arm64/` (building the compiler for the phone) and the documents in `compiler/docs/` and `compiler/README.md`, which still
+- `arm64/build-android.sh` builds the compiler for the phone on a Mac. It replaces the Linux scripts `arm64/build.sh` and `package-android.sh`.
+
+Not adapted yet: the documents in `compiler/docs/` and `compiler/README.md`, which still
 describe the original tool.
 
 ## Taking fixes from upstream

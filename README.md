@@ -25,6 +25,16 @@ tests/recomp/run.py
 
 The tests build small PS4-style programs, recompile them, and compare the ARM64 result with the original x86-64 code running under Rosetta. Without Rosetta, `--no-reference` only compares the recompiled builds with each other.
 
+### On a phone
+
+```sh
+compiler/arm64/build-android.sh          # downloads the NDK and LLVM's source (about 1.2 GB), then builds the recompiler for Android
+brew install --cask android-platform-tools
+tests/recomp/run.py --device --bench     # with the phone connected and USB debugging on
+```
+
+The phone recompiles the test programs itself, runs them, and the results are checked. Only `/data/local/tmp/macadamia` on the phone is written.
+
 ## No game files
 
 This repo never contains games, firmware, keys, recompiled game code, or shader caches made from a game. You need your own dump of a game you own.

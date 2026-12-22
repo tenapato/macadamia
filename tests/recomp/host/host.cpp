@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Runs a synthetic PS4 program on macOS and prints what it reports, one line per value.
+// Runs a synthetic PS4 program and prints what it reports, one line per value.
 //
 //   host-x86_64 <image>          the original x86-64 code (the CPU, or Rosetta, executes it): the reference
 //   host-arm64 <image> <lib.so>  the library macadamia-recomp made from the image. It is the Android ARM64 file itself: macOS cannot dlopen
 //                                it, so a small ELF loader maps it. The interface is compiler/docs/RECOMP_ABI.md.
+//   host-android <image> <lib.so>  the same on a phone, where Android's own dlopen loads the library. This source is then libmacadamia_cpu.so,
+//                                the runtime library the recompiled one asks for (launcher.cpp is the program).
 //
-// The same source builds both programs, so the host functions and the image loader cannot differ between them.
+// The same source builds them all, so the host functions and the image loader cannot differ between them.
 #include <atomic>
 #include <cinttypes>
 #include <cmath>
@@ -18,11 +20,19 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <cstdarg>
+#include <ctime>
+#include <sys/mman.h>
+#if defined(__APPLE__)
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
-#include <sys/mman.h>
 #if defined(__aarch64__)
 #include <libkern/OSCacheControl.h>
+#endif
+#define HELPER static
+#else
+#include <dlfcn.h>
+#define HELPER __attribute__((visibility("default")))   // (the recompiled library finds the bbr_* functions by name)
 #endif
 
 [[noreturn]] static void die(const char* format, ...) {
@@ -51,6 +61,7 @@ static void host_report_mem(const char* name, const uint8_t* p, uint64_t n) {
 static uint64_t host_mix(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return a + 3 * b + 5 * c + 7 * d + 11 * e + 13 * f; }
 static double host_scale(double a, double b) { return a * b + 0.25; }
 static uint64_t host_callback(uint64_t fn, uint64_t arg) { return callGuest(fn, arg) + 1; }
+static uint64_t host_clock(void) { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ull + t.tv_nsec; }
 static void host_threads(uint64_t fn, uint64_t count) {
   std::vector<std::thread> t; for (uint64_t i = 0; i < count; ++i) t.emplace_back([=] { callGuest(fn, i); });
   for (auto& x : t) x.join();
@@ -60,6 +71,7 @@ struct HostFunction { const char* name; void* fn; bool floats; };
 static const HostFunction kHost[] = {
   {"host_report", (void*)host_report, false}, {"host_report_mem", (void*)host_report_mem, false}, {"host_mix", (void*)host_mix, false},
   {"host_scale", (void*)host_scale, true}, {"host_callback", (void*)host_callback, false}, {"host_threads", (void*)host_threads, false},
+  {"host_clock", (void*)host_clock, false},
 };
 static uint64_t hostAddress(size_t index);   // what guest code sees as the function's address
 
@@ -74,10 +86,15 @@ static void loadImage(const char* path) {
   std::map<uint64_t, uint64_t> bound; for (uint64_t n = u64(); n; --n) { const uint64_t i = u64(), a = u64(); u64(); bound[i] = a; }
   struct Segment { uint64_t at, size, flags; }; std::vector<Segment> segments; for (uint64_t i = 0; i < ns; ++i) { const uint64_t a = u64(), s = u64(), fl = u64(); segments.push_back({a, s, fl}); }
   std::vector<std::string> names; for (uint64_t i = 0; i < ni; ++i) { names.push_back((const char*)f.data() + pos); pos += 128; }
-  // One address for both programs, so that pointers stored in guest memory are equal too.
+#if defined(__APPLE__)   // one address for both programs, so that pointers stored in guest memory are equal too
   mach_vm_address_t at = 0x5a0000000000ull;
   if (mach_vm_allocate(mach_task_self(), &at, pageUp(g_size), VM_FLAGS_FIXED) != KERN_SUCCESS) die("cannot map the image");
   g_base = at;
+#else                    // a phone's address space may end at 0x8000000000
+  void* const want = (void*)0x1a00000000ull;
+  if (mmap(want, pageUp(g_size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != want) die("cannot map the image");
+  g_base = (uint64_t)want;
+#endif
   memcpy((void*)g_base, f.data() + pos + nr * 32, g_size);
   for (uint64_t i = 0; i < nr; ++i) {
     const uint64_t target = u64(), kind = u64(), value = u64(), addend = u64();
@@ -152,7 +169,7 @@ static void callHost(GuestState* s, const HostFunction& h) {
   memcpy(&s->rip, (void*)r[RSP], 8); r[RSP] += 8;   // its `ret`
 }
 extern "C" {
-static void bbr_dispatch(GuestState* s, uint64_t target) {
+HELPER void bbr_dispatch(GuestState* s, uint64_t target) {
   for (int hop = 0; hop < 8; ++hop) {
     s->rip = target;
     if (Unit u = findUnit(target)) return u(s);
@@ -166,31 +183,34 @@ static void bbr_dispatch(GuestState* s, uint64_t target) {
   }
   die("no recompiled code for image +%#" PRIx64 " (address %#" PRIx64 ")", target - g_base, target);
 }
-static void bbr_dispatch_tail(GuestState* s) { bbr_dispatch(s, s->rip); }
+HELPER void bbr_dispatch_tail(GuestState* s) { bbr_dispatch(s, s->rip); }
 // A callee returned somewhere else than to its caller: run on from there when code starts there, else let the callers return too.
-static void bbr_unwound(GuestState* s) {
+HELPER void bbr_unwound(GuestState* s) {
   if (t_unwound >= 16 || s->rip == kReturn) return;
   ++t_unwound; if (Unit u = findUnit(s->rip)) u(s); else enterMiddle(s, s->rip); --t_unwound;
 }
-static void bbr_dirty_entry(GuestState*, uint64_t v) { die("the unit at image +%#" PRIx64 " was not translated", v); }
-static void bbr_trap(GuestState* s, uint64_t kind) { die("trap %#" PRIx64 " at image +%#" PRIx64, kind, s->rip - g_base); }
-static void bbr_syscall(GuestState* s) { die("syscall at image +%#" PRIx64, s->rip - g_base); }
+HELPER void bbr_dirty_entry(GuestState*, uint64_t v) { die("the unit at image +%#" PRIx64 " was not translated", v); }
+HELPER void bbr_trap(GuestState* s, uint64_t kind) { die("trap %#" PRIx64 " at image +%#" PRIx64, kind, s->rip - g_base); }
+HELPER void bbr_syscall(GuestState* s) { die("syscall at image +%#" PRIx64, s->rip - g_base); }
 struct Pair { uint64_t lo, hi; };
-static Pair bbr_cpuid(GuestState*, uint64_t, uint64_t) { return {0, 0}; }
-static uint64_t bbr_rdtsc() { return __builtin_arm_rsr64("CNTVCT_EL0"); }
-static uint64_t bbr_xgetbv(uint64_t) { return 7; }
-static uint64_t bbr_processor_id() { return 0; }
+HELPER Pair bbr_cpuid(GuestState*, uint64_t, uint64_t) { return {0, 0}; }
+HELPER uint64_t bbr_rdtsc() { return __builtin_arm_rsr64("CNTVCT_EL0"); }
+HELPER uint64_t bbr_xgetbv(uint64_t) { return 7; }
+HELPER uint64_t bbr_processor_id() { return 0; }
 // x86 rounding modes: 0 nearest, 1 down, 2 up, 3 toward zero. FPCR.RMode (bits 22-23): 0 nearest, 1 up, 2 down, 3 zero. Bit 24 flushes denormals.
 static uint64_t rmode(uint64_t x86) { return (x86 & 1) << 1 | (x86 >> 1 & 1); }
-static void bbr_set_rounding(uint64_t mode, uint64_t, uint64_t) {
+HELPER void bbr_set_rounding(uint64_t mode, uint64_t, uint64_t) {
   uint64_t c = __builtin_arm_rsr64("FPCR"); c = (c & ~(7ull << 22)) | rmode(mode) << 22 | (mode >> 2 & 1) << 24; __builtin_arm_wsr64("FPCR", c);
 }
-static uint64_t bbr_get_rounding() { return rmode(__builtin_arm_rsr64("FPCR") >> 22); }
-static uint64_t bbr_push_rounding(uint64_t mode) { const uint64_t c = __builtin_arm_rsr64("FPCR"); __builtin_arm_wsr64("FPCR", (c & ~(3ull << 22)) | rmode(mode) << 22); return c; }
-static void bbr_pop_rounding(uint64_t saved) { __builtin_arm_wsr64("FPCR", saved); }
+HELPER uint64_t bbr_get_rounding() { return rmode(__builtin_arm_rsr64("FPCR") >> 22); }
+HELPER uint64_t bbr_push_rounding(uint64_t mode) { const uint64_t c = __builtin_arm_rsr64("FPCR"); __builtin_arm_wsr64("FPCR", (c & ~(3ull << 22)) | rmode(mode) << 22); return c; }
+HELPER void bbr_pop_rounding(uint64_t saved) { __builtin_arm_wsr64("FPCR", saved); }
+#if defined(__APPLE__)
 __int128 __divti3(__int128, __int128); unsigned __int128 __udivti3(unsigned __int128, unsigned __int128);
 __int128 __modti3(__int128, __int128); unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
+#endif
 }
+#if defined(__APPLE__)
 #define F(name) {#name, (void*)name}
 static const std::map<std::string, void*> kRuntime = {
   F(bbr_dispatch), F(bbr_dispatch_tail), F(bbr_unwound), F(bbr_dirty_entry), F(bbr_trap), F(bbr_syscall), F(bbr_cpuid), F(bbr_rdtsc), F(bbr_xgetbv), F(bbr_processor_id),
@@ -199,27 +219,31 @@ static const std::map<std::string, void*> kRuntime = {
   {"exp2", (void*)(double (*)(double))exp2}, {"log2", (void*)(double (*)(double))log2}, {"atan2", (void*)(double (*)(double, double))atan2},
   {"tan", (void*)(double (*)(double))tan}, {"sin", (void*)(double (*)(double))sin}, {"cos", (void*)(double (*)(double))cos},
 };
+#endif
 
 static uint64_t callGuest(uint64_t fn, uint64_t arg) {
-  constexpr size_t kStack = 1 << 20;
-  std::vector<uint8_t> stack(kStack + 64);
+  constexpr size_t kStack = 1 << 20;   // (not from malloc: Android tags its pointers)
+  auto* stack = (uint8_t*)mmap(nullptr, kStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (stack == MAP_FAILED) die("mmap");
   GuestState s {};
   s.pf = 1; s.flags[1] = s.flags[9] = s.flags[10] = 1; s.flags[27] = 1 << 5; s.mxcsr = 0x1f80; s.fcw = 0x37f;
   s.segments[0] = s.segments[1] = s.gdt; s.cs = 6 << 3; s.gdt[6] = 0x002f00000000ffffull;   // a 64-bit code segment
-  uint64_t sp = ((uint64_t)stack.data() + kStack) & ~15ull; sp -= 8; memcpy((void*)sp, &kReturn, 8);
+  uint64_t sp = (uint64_t)stack + kStack; sp -= 8; memcpy((void*)sp, &kReturn, 8);
   s.regs[RSP] = sp; s.regs[RDI] = arg;
   bbr_dispatch(&s, fn);
   while (s.rip != kReturn) { const uint64_t rip = s.rip; if (Unit u = findUnit(rip)) u(&s); else if (!enterMiddle(&s, rip)) die("returned to image +%#" PRIx64 ", where no code can be entered", rip - g_base); }
   if (s.regs[RSP] != sp + 8) die("the guest stack is off by %lld bytes", (long long)(s.regs[RSP] - sp - 8));
+  munmap(stack, kStack);
   return s.regs[RAX];
 }
 
+#if defined(__APPLE__)
 struct Section { uint32_t name, type; uint64_t flags, addr, offset, size; uint32_t link, info; uint64_t align, entsize; };
 struct Segment { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; };
 struct Symbol { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; };
 struct Rela { uint64_t offset, info; int64_t addend; };
-static constexpr bool kNeedsLibrary = true;
-static void loadLibrary(const char* path) {
+static std::map<std::string, uint8_t*> g_symbols;
+static uint8_t* librarySymbol(const char* name) { auto it = g_symbols.find(name); return it == g_symbols.end() ? nullptr : it->second; }
+static void openLibrary(const char* path) {
   const std::vector<uint8_t> f = readFile(path);
   auto at = [&](uint64_t o, uint64_t n) { if (o > f.size() || n > f.size() - o) die("%s: bad offset", path); return f.data() + o; };
   if (memcmp(at(0, 64), "\x7f" "ELF\2\1", 6) || *(const uint16_t*)at(18, 2) != 183) die("%s: not an ARM64 ELF file", path);
@@ -231,8 +255,7 @@ static void loadLibrary(const char* path) {
   for (int i = 0; i < phnum; ++i) if (ph[i].type == 1) memcpy(base + ph[i].vaddr, at(ph[i].offset, ph[i].filesz), ph[i].filesz);
   const Symbol* symbols = nullptr; const char* strings = nullptr; uint64_t count = 0;
   for (int i = 0; i < shnum; ++i) if (sh[i].type == 11) { symbols = (const Symbol*)at(sh[i].offset, sh[i].size); count = sh[i].size / sizeof(Symbol); strings = (const char*)at(sh[sh[i].link].offset, 1); }
-  auto own = [&](const char* name) -> uint8_t* { for (uint64_t i = 0; i < count; ++i) if (symbols[i].shndx && !strcmp(strings + symbols[i].name, name)) return base + symbols[i].value; return nullptr; };
-  auto need = [&](const char* name) { uint8_t* p = own(name); if (!p) die("%s: no %s", path, name); return p; };
+  for (uint64_t i = 0; i < count; ++i) if (symbols[i].shndx) g_symbols[strings + symbols[i].name] = base + symbols[i].value;
   for (int i = 0; i < shnum; ++i) {
     if (sh[i].type != 4) continue;
     auto* r = (const Rela*)at(sh[i].offset, sh[i].size);
@@ -250,15 +273,31 @@ static void loadLibrary(const char* path) {
     uint8_t* lo = base + (ph[i].vaddr & ~(Page - 1)); const size_t n = pageUp(ph[i].vaddr + ph[i].memsz) - (ph[i].vaddr & ~(Page - 1));
     if (mprotect(lo, n, PROT_READ | PROT_EXEC)) die("mprotect"); sys_icache_invalidate(lo, n);
   }
+}
+#else
+static void* g_library;
+static uint8_t* librarySymbol(const char* name) { return (uint8_t*)dlsym(g_library, name); }
+static void openLibrary(const char* path) { g_library = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!g_library) die("%s", dlerror()); }
+#endif
+static constexpr bool kNeedsLibrary = true;
+static void loadLibrary(const char* path) {
+  openLibrary(path);
+  auto need = [&](const char* name) { uint8_t* p = librarySymbol(name); if (!p) die("%s: no %s", path, name); return p; };
   if (*(uint32_t*)need("bbr_abi_version") != 2) die("%s: other ABI version", path);
   *(uint64_t*)need("bbr_image_base") = g_base;
   g_units = (const UnitEntry*)need("bbr_units"); g_unitCount = *(uint64_t*)need("bbr_unit_count");
   g_funcs = (const FunctionEntry*)need("bbr_funcs"); g_funcCount = *(uint64_t*)need("bbr_func_count");
-  g_granular = own("bbr_func_granular"); g_resume = *(uint64_t*)need("bbr_abi_flags") & 1;
+  g_granular = librarySymbol("bbr_func_granular"); g_resume = *(uint64_t*)need("bbr_abi_flags") & 1;
 }
 #endif
 
-int main(int argc, char** argv) {
+#if defined(__APPLE__)
+#define HOST_MAIN main
+#else
+#define HOST_MAIN macadamia_test_main
+extern "C" __attribute__((visibility("default"))) int macadamia_test_main(int, char**);
+#endif
+int HOST_MAIN(int argc, char** argv) {
   if (argc != (kNeedsLibrary ? 3 : 2)) die("usage: host-x86_64 <image> | host-arm64 <image> <library.so>");
   loadImage(argv[1]);
   if (kNeedsLibrary) loadLibrary(argv[2]);
