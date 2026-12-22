@@ -2,6 +2,17 @@
 
 Newest first. Each section is also the text of that version's GitHub release.
 
+## 0.4.0
+
+**A library, and games on your home screen.**
+
+- The app opens on your games, with the cover, name and version from your own dump. The last played comes first, and a controller can move through all of it.
+- Each game has a page: play it, change its options, or **add it to the home screen**. The icon starts the game, or returns to it when it is still running. Your launcher asks to confirm; Cocoon on the AYN Thor asks on the bottom screen.
+- Games that Macadamia cannot run yet are shown, but cannot be started.
+- The checks, the graphics driver and the credits are in Settings.
+
+Speed is the same as in 0.3.0.
+
 ## 0.3.0
 
 **Shadow of the Colossus runs.** The European version 1.00 starts, plays its intro and reaches gameplay in front of the Shrine on the AYN Thor. It is slow and unfinished: see below.
