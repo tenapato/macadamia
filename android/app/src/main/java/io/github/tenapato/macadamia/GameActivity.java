@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import android.os.Bundle;
-import android.os.Environment;
 import android.system.Os;
 import android.util.Log;
 import android.view.WindowManager;
@@ -15,12 +14,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The game. Runs in its own process (":game"), started by LauncherActivity. SDL3 owns the
+ * The game, or for now the checks (Checks.java). Runs in its own process (":game"), started by HomeActivity. SDL3 owns the
  * surface, input and the native main thread; this class turns the launcher's settings into the
  * game's environment (as SotC-PC's launcher does) and passes paths and the GPU driver as argv.
  */
-public class SotcActivity extends SDLActivity {
-    static final String TAG = "SotC";
+public class GameActivity extends SDLActivity {
+    static final String TAG = "Macadamia";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,13 +73,9 @@ public class SotcActivity extends SDLActivity {
             args.add(ext.getAbsolutePath());
         }
 
-        File game = settings.str("game_dir").isEmpty() ? GameLocator.find(this) : new File(settings.str("game_dir"));
-        if (game != null && new File(game, "eboot.bin").isFile()) {
-            args.add("--app0");
-            args.add(game.getAbsolutePath());
-        } else {
-            Log.w(TAG, "game dump not found (All files access: " + Environment.isExternalStorageManager() + ")");
-        }
+        // Games are not supported yet: only the checks run, and no game folder is looked for.
+        args.add("--checks");
+        args.add(Checks.dir(this).getAbsolutePath());
 
         DriverInstaller.Driver driver = null;
         try {

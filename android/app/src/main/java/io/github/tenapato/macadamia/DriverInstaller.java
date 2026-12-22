@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import android.content.Context;
-import android.os.Environment;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -30,7 +29,8 @@ import java.util.zip.ZipInputStream;
  * The chosen package is extracted into app-private storage, where the linker may dlopen it.
  */
 final class DriverInstaller {
-    static final String DEFAULT_PACKAGE = "Turnip_R3_barycentric_SotC.zip";
+    /** The device's own driver: no driver package is shipped with the app yet. */
+    static final String DEFAULT = "system";
 
     static final class Driver {
         final String name;
@@ -62,7 +62,7 @@ final class DriverInstaller {
 
     static List<Entry> discover(Context ctx) {
         List<Entry> out = new ArrayList<>();
-        out.add(new Entry("system", L.tr("Driver do sistema (Qualcomm)"), L.tr("o driver Adreno que vem no aparelho")));
+        out.add(new Entry("system", "System driver", "the driver that comes with the device"));
         try {
             String[] assets = ctx.getAssets().list("");
             if (assets != null) {
@@ -70,17 +70,16 @@ final class DriverInstaller {
                     if (!a.toLowerCase().endsWith(".zip")) continue;
                     try (InputStream in = ctx.getAssets().open(a)) {
                         JSONObject meta = readMeta(in);
-                        out.add(new Entry("bundled:" + a, title(meta, a), detail(meta, "embutido no app")));
+                        out.add(new Entry("bundled:" + a, title(meta, a), detail(meta, "in the app")));
                     }
                 }
             }
         } catch (IOException e) {
-            Log.w(SotcActivity.TAG, "cannot list bundled drivers", e);
+            Log.w(GameActivity.TAG, "cannot list bundled drivers", e);
         }
         List<File> roots = new ArrayList<>();
         File ext = ctx.getExternalFilesDir(null);
         if (ext != null) roots.add(new File(ext, "drivers"));
-        roots.add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
         for (File root : roots) scan(root, 3, out);
         return out;
     }
@@ -143,7 +142,7 @@ final class DriverInstaller {
 
     /** Extracts the chosen package; null for the system driver. */
     static Driver prepare(Context ctx, String choice) throws IOException {
-        if (choice == null || choice.isEmpty()) choice = "bundled:" + DEFAULT_PACKAGE;
+        if (choice == null || choice.isEmpty()) choice = DEFAULT;
         if (choice.equals("system")) return null;
 
         final String sourceName;
@@ -174,7 +173,7 @@ final class DriverInstaller {
                 unzip(in, target);
             }
             writeText(stamp, wantStamp);
-            Log.i(SotcActivity.TAG, "installed GPU driver " + sourceName + " into " + target);
+            Log.i(GameActivity.TAG, "installed GPU driver " + sourceName + " into " + target);
         }
 
         File meta = new File(target, "meta.json");
@@ -186,7 +185,7 @@ final class DriverInstaller {
                 libraryName = json.optString("libraryName", libraryName);
                 name = json.optString("name", name) + " (" + json.optString("description", "") + ")";
             } catch (Exception e) {
-                Log.w(SotcActivity.TAG, "bad meta.json in " + sourceName, e);
+                Log.w(GameActivity.TAG, "bad meta.json in " + sourceName, e);
             }
         }
         File lib = new File(target, libraryName);
@@ -212,7 +211,7 @@ final class DriverInstaller {
             if (readMeta(check) == null) {
                 //noinspection ResultOfMethodCallIgnored
                 out.delete();
-                throw new IOException(L.t("o arquivo não é um pacote de driver (sem meta.json)", "the file is not a driver package (no meta.json)"));
+                throw new IOException("the file is not a driver package (it has no meta.json)");
             }
         }
         return "file:" + out.getAbsolutePath();

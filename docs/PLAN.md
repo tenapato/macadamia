@@ -4,6 +4,18 @@
 
 **Status (2026-12-22):** C0 is done. The Thor recompiles both synthetic programs itself, and the results match the original x86-64 code (`tests/recomp/run.py --device`), except the sign of the NaN that 0/0 gives, which is a known difference. The reference is Rosetta, not an Intel or AMD CPU. No game code has been recompiled yet.
 
+The app exists (`android/`): it builds on a Mac from SotC-Android's runtime and renderer, recompiles the test programs on the Thor, and starts the game renderer there. Measured on the Thor's Adreno 740 (2026-12-22):
+
+| | Built-in driver (Qualcomm 512.676.53) | TurnipZ 0.5.0 (Mesa 27.0.0-devel) |
+|---|---|---|
+| Game renderer starts | **No**: one of its own shaders does not link | **Yes** |
+| 64-bit integers in shaders | No | Yes |
+| Barycentrics (`VK_KHR_fragment_shader_barycentric`) | No | No: the slower geometry shader is used |
+| Import of game memory (`VK_EXT_external_memory_host`) | No | No |
+| Video memory it reports | 14.8 GB | **3.5 GB** |
+
+Starting is not the same as drawing a game correctly: that is G0.
+
 **Goal:** our own open-source repo: one Android app that recompiles PS4 games from the user's own dump, on the device, with a profile per game. First game: Shadow of the Colossus (SotC) on the AYN Thor.
 
 ## Decisions
@@ -72,10 +84,10 @@ A profile holds: title and exact file hashes, module order, required system call
 
 ## Risks, in order
 
-1. **Adreno 740 rendering.** SotC-Android is untested on it. The 830 path uses a shader feature that may not exist or work on the 740; the slower fallback may be needed.
+1. **Adreno 740 rendering.** The renderer starts with Turnip (see Status), but no game has been drawn. The 830 path uses a shader feature that the tested Turnip does not offer on the 740, so the slower fallback is used; upstream has a Mesa patch for it (`android/patches/turnip`), written for the 830.
 2. **Memory.** ~9–10 GB in total. Sharing game memory with the GPU to remove the ~2–2.8 GB copy was tried in every form upstream, including read-only, and ended in GPU loss or broken images. First target is the burst of new buffers and textures when changing area. 16 GB is the best test device, 12 GB is the real target, 8 GB is probably infeasible.
 3. **Memory ordering.** x86 is stricter than ARM. The rebuild tool's default is loose; SotC-Android runs strict. Start strict, relax only with tests. Vector accesses are ordered inside a function, not across calls (`--vector-order=all` does that, at a cost): try it first when a game shows torn data.
-4. **Licence of the audio mixer.** SotC-Android's `runtime_ngs2.c` comes from HayatoG/tlg_pc, marked only "GPL-2.0" with no "or later". Get permission from its author or replace it before any release. Every other import gets the same check.
+4. **Licence of the audio mixer.** SotC-Android's `runtime_ngs2.c` comes from HayatoG/tlg_pc, marked only "GPL-2.0" with no "or later". It is not in our repo: that library is silent until we write our own mixer or get permission. Every other import gets the same check.
 5. **FEX does not accept AI-written code.** Our FEX changes stay in our repo.
 6. **Game-derived data.** No dumps, recompiled code, shader caches or shader recipes in the repo or releases.
 

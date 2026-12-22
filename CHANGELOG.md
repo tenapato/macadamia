@@ -2,6 +2,23 @@
 
 Newest first. Each section is also the text of that version's GitHub release.
 
+## 0.2.0
+
+The first app. **No game runs yet:** it checks your device and shows that the parts work together.
+
+**What it does**
+
+- Translates two small test programs on the device with the built-in recompiler, runs them and compares every result with the original.
+- Tests the second way to run PS4 code (translating while it runs) that will be the fallback.
+- Tests Vulkan, then starts the renderer that games will use.
+- Loads a graphics driver from a `.zip` file (Turnip).
+
+**On the AYN Thor** (Adreno 740, Android 13) everything passes with the TurnipZ 0.5.0 driver. With the built-in driver, the game renderer does not start. No driver is included: add one in the app.
+
+**New underneath:** the PS4 runtime, renderer and loader of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [shadPS4](https://github.com/shadps4-emu/shadPS4), without its sound mixer, whose licence does not fit ours.
+
+`macadamia-0.2.0.apk` is the app. The zip is the recompiler alone, for developers; it works as in 0.1.0.
+
 ## 0.1.0
 
 The first release: the recompiler, running on an Android device. **For developers. There is no app yet, and no game runs.**

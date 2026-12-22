@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import android.content.Context;
 import android.os.storage.StorageManager;
@@ -33,9 +33,9 @@ final class GameLocator {
                 try {
                     String path = new String(Files.readAllBytes(override.toPath()), StandardCharsets.UTF_8).trim();
                     if (isGame(new File(path))) return new File(path);
-                    Log.w(SotcActivity.TAG, "game_dir.txt names a folder without eboot.bin: " + path);
+                    Log.w(GameActivity.TAG, "game_dir.txt names a folder without eboot.bin: " + path);
                 } catch (Exception e) {
-                    Log.w(SotcActivity.TAG, "cannot read game_dir.txt", e);
+                    Log.w(GameActivity.TAG, "cannot read game_dir.txt", e);
                 }
             }
             for (String s : SERIALS) {

@@ -10,6 +10,7 @@
 	path = android/externals/FEX
 	url = https://github.com/FEX-Emu/FEX.git
 	shallow = true
+	ignore = dirty
 [submodule "android/externals/third_party/LibAtrac9"]
 	path = android/externals/third_party/LibAtrac9
 	url = https://github.com/Thealexbarney/LibAtrac9.git

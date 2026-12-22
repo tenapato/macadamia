@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The launcher texts in Spanish, Chinese, Korean and Russian, looked up by the Portuguese one
 // (as SotC-PC's launcher). Generated from the translation table; a missing one falls back to English.
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import java.util.HashMap;
 import java.util.Map;

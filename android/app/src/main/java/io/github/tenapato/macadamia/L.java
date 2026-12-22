@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -15,7 +15,7 @@ final class L {
             {"es", "Español"}, {"zh", "简体中文"}, {"ko", "한국어"}, {"ru", "Русский"}};
     private static final String[] OTHER = {"es", "zh", "ko", "ru"};
 
-    private static String lang = "pt";
+    private static String lang = "en";
 
     private L() {}
 

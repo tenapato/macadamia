@@ -33,3 +33,8 @@ local.properties
 *.dylib
 
 .DS_Store
+
+# The app: what build.sh prepares, and Gradle's output
+/android/prebuilt/
+/android/build/
+/android/app/build/

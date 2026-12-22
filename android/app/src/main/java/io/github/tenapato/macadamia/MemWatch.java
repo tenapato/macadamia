@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import android.content.Context;
 import android.util.Log;

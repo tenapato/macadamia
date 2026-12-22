@@ -40,7 +40,7 @@ target_compile_options(atrac9 PRIVATE -O2 -w)
 set(SOTC_RUNTIME_SOURCES
     runtime/runtime.c runtime/runtime_ajm.c runtime/runtime_audio.c runtime/runtime_content.c
     runtime/runtime_event.c runtime/runtime_file.c runtime/runtime_kernel.c
-    runtime/runtime_memory.c runtime/runtime_mutex.c runtime/runtime_ngs2.c runtime/runtime_pad.c
+    runtime/runtime_memory.c runtime/runtime_mutex.c runtime/runtime_pad.c
     runtime/runtime_rtc.c runtime/runtime_rwlock.c runtime/runtime_savedata.c runtime/runtime_sema.c
     runtime/runtime_services.c runtime/runtime_sotc.c runtime/runtime_thread.c runtime/runtime_time.c
     runtime/android_stubs.c)

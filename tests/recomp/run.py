@@ -13,6 +13,7 @@ import argparse
 import concurrent.futures as futures
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ ap.add_argument('-v', '--verbose', action='store_true')
 ap.add_argument('--no-reference', action='store_true', help='do not run the x86-64 code (no Rosetta): the recompiled builds are only compared with each other')
 ap.add_argument('--device', action='store_true', help='also recompile and run on the phone connected with adb')
 ap.add_argument('--phone-tool', type=Path, default=ROOT / 'compiler/out/android', help='folder with the Android recompiler and its bundle')
+ap.add_argument('--export', type=Path, help='only build the programs and write them, their expected values and the Android test host there: the self-test of the app')
 ap.add_argument('--bench', action='store_true', help='measure the speed of recompiled code')
 args = ap.parse_args()
 W = args.work.resolve()
@@ -206,16 +208,37 @@ def shell(command, ok=True, timeout=120):
     return run(['adb', 'shell', command], ok=ok, timeout=timeout)
 
 
+def build_phone_host():
+    d = W / 'phone'
+    d.mkdir(exist_ok=True)
+    run([*NDK_CXX, '-fPIC', '-shared', '-Wl,-soname,libmacadamia_cpu.so', HERE / 'host/host.cpp', '-o', d / 'libmacadamia_cpu.so'])
+    run([*NDK_CXX, HERE / 'host/launcher.cpp', '-L', d, '-lmacadamia_cpu', '-o', d / 'host-android'])
+    return d
+
+
+def export(to):
+    """<to>/selftest: the programs, their modules and <program>.expected; <to>/lib: the test host, named as Android wants the programs of an app."""
+    d, t, lib = build_phone_host(), to / 'selftest', to / 'lib'
+    lib.mkdir(parents=True, exist_ok=True)
+    for program in REFERENCE:
+        (t / program).mkdir(parents=True, exist_ok=True)
+        for f in ('image.bin', 'link.json'):
+            shutil.copy(W / program / f, t / program / f)
+        want = {k: KNOWN[k][1] if KNOWN.get(k, ('',))[0] == v else v for k, v in REFERENCE[program].items()}
+        (t / f'{program}.expected').write_text(''.join(f'{k} {v}\n' for k, v in want.items()) + 'done\n')
+    for f in ('alpha.elf', 'beta.elf', 'nutKit.prx', 'shapes.prx'):
+        shutil.copy(W / f, t / f)
+    shutil.copy(d / 'libmacadamia_cpu.so', lib / 'libmacadamia_cpu.so')
+    shutil.copy(d / 'host-android', lib / 'libmacadamia_testhost.so')
+
+
 def setup_phone():
     state = run(['adb', 'get-state'], ok=False)
     if state.stdout.strip() != 'device':
         raise Failed('no phone: connect it with USB debugging on, and accept the prompt on its screen (adb says: ' + (state.stderr or state.stdout).strip() + ')')
     if not (PHONE_TOOL / 'macadamia-recomp').exists():
         raise Failed('run compiler/arm64/build-android.sh first')
-    d = W / 'phone'
-    d.mkdir(exist_ok=True)
-    run([*NDK_CXX, '-fPIC', '-shared', '-Wl,-soname,libmacadamia_cpu.so', HERE / 'host/host.cpp', '-o', d / 'libmacadamia_cpu.so'])
-    run([*NDK_CXX, HERE / 'host/launcher.cpp', '-L', d, '-lmacadamia_cpu', '-o', d / 'host-android'])
+    d = build_phone_host()
     shell(f'mkdir -p {THERE}/images {THERE}/out')
     run(['adb', 'push', '--sync', PHONE_TOOL / 'macadamia-recomp', PHONE_TOOL / 'bundle', d / 'host-android', d / 'libmacadamia_cpu.so', W / 'alpha', W / 'beta', W / 'bench',
          *(W / f for f in ('alpha.elf', 'beta.elf', 'bench.elf', 'nutKit.prx', 'shapes.prx')), THERE])
@@ -276,6 +299,9 @@ def main():
     image('bench', 0, 'bench.elf')
     image('beta', 0x230000, 'beta.elf', 'shapes.prx', 'nutKit.prx')
     parallel([(reference, p) for p in ('alpha', 'beta')])
+    if args.export:
+        export(args.export.resolve())
+        return 0
 
     tests = [
         ('alpha: plain ELF', check_program, 'alpha', 'elf', dict(elf=True)),

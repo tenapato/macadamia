@@ -2,36 +2,34 @@ plugins {
     id 'com.android.application'
 }
 
-def testRunnerVersion = '1.6.1'
-def junitVersion = '1.2.1'
-def espressoVersion = '3.6.1'
-def truthVersion = '1.4.5'
-
-// Release signing: "keystore.properties" in the repository root (gitignored) or the equivalent
-// SOTC_KEYSTORE_* environment variables. See keystore.properties.example.
+// Release signing: "keystore.properties" in android/ (gitignored, made by make-keystore.sh) or the equivalent
+// MACADAMIA_KEYSTORE_* environment variables.
 def keystoreProps = new Properties()
 def keystorePropsFile = rootProject.file('keystore.properties')
 if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
-def keystoreStoreFile = keystoreProps.getProperty('storeFile') ?: System.getenv('SOTC_KEYSTORE_FILE')
-def keystoreStorePassword = keystoreProps.getProperty('storePassword') ?: System.getenv('SOTC_KEYSTORE_PASSWORD')
-def keystoreKeyAlias = keystoreProps.getProperty('keyAlias') ?: System.getenv('SOTC_KEY_ALIAS')
-def keystoreKeyPassword = keystoreProps.getProperty('keyPassword') ?: System.getenv('SOTC_KEY_PASSWORD')
+def keystoreStoreFile = keystoreProps.getProperty('storeFile') ?: System.getenv('MACADAMIA_KEYSTORE_FILE')
+def keystoreStorePassword = keystoreProps.getProperty('storePassword') ?: System.getenv('MACADAMIA_KEYSTORE_PASSWORD')
+def keystoreKeyAlias = keystoreProps.getProperty('keyAlias') ?: System.getenv('MACADAMIA_KEY_ALIAS')
+def keystoreKeyPassword = keystoreProps.getProperty('keyPassword') ?: System.getenv('MACADAMIA_KEY_PASSWORD')
 def hasReleaseKeystore = [keystoreStoreFile, keystoreStorePassword, keystoreKeyAlias, keystoreKeyPassword]
         .every { it != null && !it.isEmpty() }
 
+// The version of the recompiler and of the app. prebuilt/ is made by build.sh.
+def appVersion = rootProject.file('../VERSION').text.trim()
+
 android {
-    namespace 'io.github.ajncsystem.sotc'
+    namespace 'io.github.tenapato.macadamia'
     compileSdk 36
     ndkVersion '28.2.13676358'
 
     defaultConfig {
-        applicationId 'io.github.ajncsystem.sotc'
+        applicationId 'io.github.tenapato.macadamia'
         minSdk 31
         targetSdk 36
-        versionCode 91
-        versionName '0.79.1'
+        versionCode appVersion.tokenize('.').inject(0) { code, part -> code * 100 + part.toInteger() }
+        versionName appVersion
 
         ndk {
             abiFilters 'arm64-v8a'
@@ -54,9 +52,9 @@ android {
         main {
             // SDL3's Java glue (SDLActivity & co.) is used straight from the submodule.
             java.srcDirs += ['../externals/SDL/android-project/app/src/main/java']
-            // Default GPU driver packages (adrenotools .zip) shipped inside the APK.
-            // Only the driver .zip packages, not leftover local builds (*_patched.so/.zip).
-            assets.srcDirs += ["$buildDir/generated/driver_assets"]
+            // The recompiler, its self-test and the licences (build.sh).
+            assets.srcDirs += ['../prebuilt/assets']
+            jniLibs.srcDirs += ['../prebuilt/jniLibs']
         }
     }
 
@@ -87,8 +85,7 @@ android {
     buildTypes {
         debug {
             jniDebuggable true
-            // sotc-android: with the release keystore present, test builds carry the release
-            // signature too, so a device with a test build takes the GitHub updates (Updater).
+            // Test builds carry the release signature too, so a release can replace them.
             if (hasReleaseKeystore) {
                 signingConfig signingConfigs.release
             }
@@ -104,21 +101,6 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-
-    testOptions {
-        // The instrumentation test runs on a real device (Firebase Test Lab) to check that the
-        // launcher opens and the bundled Turnip package is there on another Adreno.
-        execution 'ANDROIDX_TEST_ORCHESTRATOR'
-    }
-}
-
-dependencies {
-    androidTestImplementation "androidx.test:runner:$testRunnerVersion"
-    androidTestImplementation "androidx.test:rules:$testRunnerVersion"
-    androidTestImplementation "androidx.test.ext:junit:$junitVersion"
-    androidTestImplementation "androidx.test.espresso:espresso-core:$espressoVersion"
-    androidTestImplementation "com.google.truth:truth:$truthVersion"
-    androidTestUtil "androidx.test:orchestrator:$testRunnerVersion"
 }
 
 // A release APK signed with the debug key can be replaced by anyone holding that public key:
@@ -130,20 +112,8 @@ if (!hasReleaseKeystore) {
         }
         if (assemblingRelease) {
             logger.warn('WARNING: no release keystore configured (keystore.properties or the ' +
-                    'SOTC_KEYSTORE_* variables): this release APK is signed with the DEBUG key ' +
-                    'and must not be published. See keystore.properties.example.')
+                    'MACADAMIA_KEYSTORE_* variables): this release APK is signed with the DEBUG key ' +
+                    'and must not be published.')
         }
     }
-}
-
-// sotc-android: the driver packages shipped in the APK, copied from drivers/ (when the build is
-// configured) without the leftover local builds (a *_patched.so of 12 MB and its .zip got into
-// the APK otherwise).
-delete "$buildDir/generated/driver_assets"
-copy {
-    from(rootProject.file('drivers')) {
-        include '*.zip'
-        exclude '*_patched*'
-    }
-    into "$buildDir/generated/driver_assets"
 }

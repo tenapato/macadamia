@@ -2,7 +2,7 @@
 
 A tough nut to crack: PS4 games, recompiled to run natively on Android handhelds.
 
-> **Status: early development.** The recompiler translates small test programs. No game runs yet, and there is no app to install.
+> **Status: early development.** The app installs and checks your device: its recompiler, processor and graphics. **No game runs yet.**
 
 Macadamia aims to be a general, open-source PS4 recompiler. One Android app will take your own game dump, translate its x86-64 code to ARM64 on the device, and run it with Vulkan graphics. Each game gets a profile; the core stays free of game-specific code.
 
@@ -12,7 +12,9 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 
 ## Releases
 
-[Releases](https://github.com/tenapato/macadamia/releases) has the recompiler for Android, for developers. [CHANGELOG.md](CHANGELOG.md) lists what changed. There is no app yet.
+[Releases](https://github.com/tenapato/macadamia/releases) has the app (APK) and, for developers, the recompiler alone (zip). [CHANGELOG.md](CHANGELOG.md) lists what changed.
+
+The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. On the AYN Thor the game renderer needs a Turnip driver, which the app loads from a `.zip`: the built-in driver cannot build its shaders.
 
 `scripts/release.sh` builds, packs and tests a release; `scripts/release.sh --publish` also puts it on GitHub.
 
@@ -41,6 +43,19 @@ tests/recomp/run.py --device --bench     # with the phone connected and USB debu
 
 The phone recompiles the test programs itself, runs them, and the results are checked. Only `/data/local/tmp/macadamia` on the phone is written.
 
+## Build the app
+
+After the steps above:
+
+```sh
+brew install openjdk@21 glslang && brew install --cask android-commandlinetools
+sdkmanager --sdk_root=$HOME/Library/Android/sdk "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.5"
+android/build.sh --install     # fetches the submodules, builds the APK and installs it
+android/check.sh               # runs the app's own checks on the device
+```
+
+The first build makes a signing key in `~/.android/macadamia`. Keep a copy: Android only updates an app signed with the same key.
+
 ## No game files
 
 This repo never contains games, firmware, keys, recompiled game code, or shader caches made from a game. You need your own dump of a game you own.
@@ -49,10 +64,9 @@ This repo never contains games, firmware, keys, recompiled game code, or shader 
 
 The recompiler in `compiler/` is a modified version of the [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89, with fixes from [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY. [docs/PROVENANCE.md](docs/PROVENANCE.md) lists sources, commits and changes.
 
-The plan is to also build on:
+The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [shadPS4](https://github.com/shadps4-emu/shadPS4).
 
-- [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem
-- [shadPS4](https://github.com/shadps4-emu/shadPS4), [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org) and [Mesa Turnip](https://gitlab.freedesktop.org/mesa/mesa)
+Also used: [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others
 
 ## Licence
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Makes a release of the recompiler for Android.
+# Makes a release: the app (APK), and the recompiler alone for Android (zip).
 #   scripts/release.sh             build, pack, and test the packed files on the computer and the connected phone
 #   scripts/release.sh --publish   the same, then tag the commit and create the GitHub release
-# The version is BB_RECOMP_VERSION in compiler/CMakeLists.txt; the notes are that version's section of CHANGELOG.md.
+# The version is in the file VERSION; the notes are that version's section of CHANGELOG.md.
 # Publishing needs a clean main that is already pushed. Needs build/compiler to be configured (README.md).
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
@@ -11,8 +11,7 @@ publish=0
 case ${1-} in --publish) publish=1 ;; '') ;; *) sed -n '3,7p' "$0"; exit 2 ;; esac
 die() { echo "release: $*" >&2; exit 1; }
 
-version=$(sed -n 's/^set(BB_RECOMP_VERSION "\([^"]*\)").*/\1/p' compiler/CMakeLists.txt)
-[[ $version ]] || die "no BB_RECOMP_VERSION in compiler/CMakeLists.txt"
+version=$(<VERSION)
 tag=v$version
 out=build/release/$tag
 name=macadamia-recomp-$version-android-arm64
@@ -24,7 +23,7 @@ if ((publish)); then
     [[ $(git branch --show-current) == main ]] || die "not on main"
     git fetch -q origin
     [[ $(git rev-parse origin/main) == "$commit" ]] || die "main is not the same as origin/main"
-    [[ -z $(git ls-remote --tags origin "refs/tags/$tag") ]] || die "$tag exists already: raise BB_RECOMP_VERSION"
+    [[ -z $(git ls-remote --tags origin "refs/tags/$tag") ]] || die "$tag exists already: raise VERSION"
 fi
 
 rm -rf "$out"
@@ -33,23 +32,17 @@ awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > "$out/notes
 grep -q '[^[:space:]]' "$out/notes.md" || die "CHANGELOG.md has no section for $version"
 
 cmake --build build/compiler
-compiler/arm64/build-android.sh
+android/build.sh   # the app, and the Android recompiler inside it
 build/compiler/macadamia-recomp --version | grep -qF "recompiler $version" || die "the build does not say it is version $version"
 
 # Everything linked into the program or copied next to it, with its licence.
-p=$out/$name deps=compiler/.local-deps fex=compiler/out/recomp-fex
-mkdir -p "$p/licenses"
+p=$out/$name
+mkdir -p "$p"
 cp -R compiler/out/android/macadamia-recomp compiler/out/android/bundle "$p/"
 cp compiler/LICENSE compiler/ADDITIONAL_TERMS.md compiler/NOTICES docs/PROVENANCE.md "$p/"
-cp "$fex/LICENSE" "$p/licenses/FEX.txt"
-for lib in cephes fmt tiny-json unordered_dense xxhash; do cp "$fex/External/$lib/LICENSE" "$p/licenses/$lib.txt"; done
+scripts/licenses.sh compiler "$p/licenses"
 llvm=$(sed -n 's/^LLVM_VER=\([^ ]*\).*/\1/p' compiler/arm64/build-android.sh)
 mimalloc=$(sed -n 's/^MIMALLOC_VER=//p' compiler/arm64/build-android.sh)
-cp "$deps/src/llvm-project-$llvm.src/llvm/LICENSE.TXT" "$p/licenses/LLVM.txt"
-cp "$deps/src/llvm-project-$llvm.src/lld/LICENSE.TXT" "$p/licenses/LLD.txt"
-cp "$deps/src/mimalloc-$mimalloc/LICENSE" "$p/licenses/mimalloc.txt"
-cp "$deps/android/ndk/android-ndk-r29/NOTICE" "$p/licenses/Android-NDK.txt"
-cp "$deps/android/ndk/android-ndk-r29/NOTICE.toolchain" "$p/licenses/Android-NDK-toolchain.txt"
 cat > "$p/README.txt" <<TXT
 Macadamia recompiler $version for Android (ARM64, Android 11 or later)
 
@@ -69,15 +62,22 @@ that are not in this package; licenses/ has the texts for the parts that are: FE
 Source: https://github.com/tenapato/macadamia
 Commit: $commit
 TXT
-(cd "$out" && zip -qrX "$name.zip" "$name" && shasum -a 256 "$name.zip" > SHA256SUMS && unzip -q "$name.zip" -d check)
+apk=macadamia-$version.apk
+cp android/app/build/outputs/apk/release/app-release.apk "$out/$apk"
+"${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/35.0.0/apksigner" verify --print-certs "$out/$apk" | grep -q "CN=Macadamia" || die "the APK is not signed with the release key"
+(cd "$out" && zip -qrX "$name.zip" "$name" && shasum -a 256 "$apk" "$name.zip" > SHA256SUMS && unzip -q "$name.zip" -d check)
 
-# The phone runs the unpacked files, not the build's.
+# The phone runs the released files: the unpacked zip, and the APK.
+cmake -S android/tests -B build/app-tests -G Ninja > /dev/null
+cmake --build build/app-tests > /dev/null
+build/app-tests/sotc_tests
 python3 -u tests/recomp/run.py --device --phone-tool "$out/check/$name" | tee "$out/tests.txt"
+android/check.sh "$out/$apk" | tee -a "$out/tests.txt"
 
 if ((publish)); then
     git tag -a "$tag" -m "Macadamia $version" "$commit"
     git push -q origin "refs/tags/$tag"
-    gh release create "$tag" --verify-tag --prerelease --title "Macadamia $version" --notes-file "$out/notes.md" "$out/$name.zip" "$out/SHA256SUMS"
+    gh release create "$tag" --verify-tag --prerelease --title "Macadamia $version" --notes-file "$out/notes.md" "$out/$apk" "$out/$name.zip" "$out/SHA256SUMS"
 else
     ls -l "$out"
     echo "Not published. Commit, push main, then: scripts/release.sh --publish"

@@ -1,0 +1,9 @@
+Macadamia recompiles PS4 games from your own dump, on the device. Unofficial: not affiliated with or endorsed by Sony Interactive Entertainment, any game publisher, or the projects below.
+
+The recompiler is a modified version of the Bloodborne Android Rebuild Tool by ducvd89 (https://github.com/ducvd89/Bloodborne-android-rebuild-tool), licensed GPL-3.0-or-later with additional terms. This is not an official release of it. Fixes from ds3-recomp by Lazaer-YZY.
+
+The PS4 runtime and the renderer come from ShadowOfTheColossus-Android by AjncSystem (https://github.com/AjncSystem/ShadowOfTheColossus-Android), based on shadPS4 (https://github.com/shadps4-emu/shadPS4), both GPL-2.0-or-later, and are modified too.
+
+Also uses FEX, LLVM, SDL, libadrenotools and other projects: see Licences.
+
+Macadamia is free software, GPL-3.0-or-later, without any warranty. Source: https://github.com/tenapato/macadamia

@@ -30,8 +30,9 @@ option(BB_RECOMP_BUNDLED "Self-contained bb-recomp: static LLVM + LLD, no NDK or
 set(BB_RECOMP_LLVM_DIR "" CACHE PATH "LLVM's lib/cmake/llvm (default: the system LLVM)")
 set(BB_RECOMP_DEPS_PREFIX "" CACHE PATH "prefix with static zlib and zstd (BB_RECOMP_BUNDLED)")
 option(BB_RECOMP_NO_X86 "Bundled build without the X86 code generator (only --target aarch64): the phone binary (arm64/build.sh)" OFF)
-# The version of Macadamia, also written to libbbaot.json. Not a cache variable: an old build folder would keep the old number.
-set(BB_RECOMP_VERSION "0.1.0")
+# The version of Macadamia (the file VERSION), also written to libbbaot.json
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../VERSION" BB_RECOMP_VERSION LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../VERSION")
 set(BB_RECOMP_TOOLCHAIN_FILE "" CACHE FILEPATH "CMake toolchain file for a cross build (Android: the NDK's)")
 # AArch64 static glibc (arm64/build.sh): directory with libc-early.a and libm-early.a, linked whole before everything else (see bbrecomp.cmake)
 set(BB_RECOMP_EARLY_LIBS_DIR "" CACHE PATH "directory with libc-early.a and libm-early.a (static AArch64 glibc build)")

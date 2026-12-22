@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-package io.github.ajncsystem.sotc;
+package io.github.tenapato.macadamia;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -79,7 +79,7 @@ final class Settings {
         DEFAULTS.put("prepared_dir", "");
         // Folder with the user's own firmware modules (libSceUlt.sprx, libSceNgs2.sprx) for audio.
         DEFAULTS.put("sys_modules_dir", "");
-        DEFAULTS.put("driver", "bundled:" + DriverInstaller.DEFAULT_PACKAGE);
+        DEFAULTS.put("driver", DriverInstaller.DEFAULT);
         DEFAULTS.put("play_mode", "normal");
         for (String k : GRASS_KEYS) DEFAULTS.put(k, k.equals("grass_shadows") ? "2" : "1");
         DEFAULTS.put("fps_mode", "30");
@@ -95,7 +95,6 @@ final class Settings {
         DEFAULTS.put("present_mode", "Fifo");
         DEFAULTS.put("show_fps", true);
         DEFAULTS.put("ui_language", "");
-        DEFAULTS.put("check_updates", true);  // look for a newer release at start (Updater)
         DEFAULTS.put("skip_version", "");     // the release the player said "not now" to  // launcher language: "" = the device's, "pt", "en"
         DEFAULTS.put("shadow_reuse", false);  // the far shadows reused (the in-game menu's choice)
         DEFAULTS.put("skip_logos", false);
@@ -152,7 +151,7 @@ final class Settings {
         } catch (ClassCastException e) {
             Object v = prefs.getAll().get(key);
             String fixed = v != null ? String.valueOf(v) : def;
-            android.util.Log.w("SotC", "setting " + key + " had the wrong type, rewritten: " + fixed);
+            android.util.Log.w(GameActivity.TAG, "setting " + key + " had the wrong type, rewritten: " + fixed);
             prefs.edit().remove(key).putString(key, fixed).apply();
             return fixed;
         }
@@ -167,7 +166,7 @@ final class Settings {
             Object v = prefs.getAll().get(key);
             String t = v != null ? String.valueOf(v).trim() : "";
             boolean fixed = t.equalsIgnoreCase("true") || t.equals("1") || (!t.equalsIgnoreCase("false") && !t.equals("0") && def);
-            android.util.Log.w("SotC", "setting " + key + " had the wrong type, rewritten: " + fixed);
+            android.util.Log.w(GameActivity.TAG, "setting " + key + " had the wrong type, rewritten: " + fixed);
             prefs.edit().remove(key).putBoolean(key, fixed).apply();
             return fixed;
         }
@@ -236,7 +235,7 @@ final class Settings {
             }
             return out.getAbsolutePath();
         } catch (Exception e) {
-            android.util.Log.w("SotC", "cannot copy asset " + name, e);
+            android.util.Log.w(GameActivity.TAG, "cannot copy asset " + name, e);
             return null;
         }
     }
@@ -259,7 +258,7 @@ final class Settings {
         env.put("SOTC_GAME_DIR", str("game_dir"));
         File prepared = preparedDir(ctx);
         env.put("SOTC_PREPARED_DIR", prepared.getAbsolutePath());
-        env.put("SOTC_PORT_VERSION", BuildConfigLite.VERSION);
+        env.put("SOTC_PORT_VERSION", versionName(ctx));
 
         String fps = str("fps_mode");
         StringBuilder modes = new StringBuilder();
@@ -471,7 +470,7 @@ final class Settings {
                 out.write(menuSettingsJson());
             }
         } catch (Exception e) {
-            android.util.Log.w("SotC", "cannot write the menu settings file", e);
+            android.util.Log.w(GameActivity.TAG, "cannot write the menu settings file", e);
         }
     }
 
@@ -519,7 +518,7 @@ final class Settings {
             String mode = json.optString("play_mode", "");
             if (!mode.isEmpty() && !mode.equals(str("play_mode"))) put("play_mode", mode);
         } catch (Exception e) {
-            android.util.Log.w("SotC", "cannot read the menu settings file", e);
+            android.util.Log.w(GameActivity.TAG, "cannot read the menu settings file", e);
         }
     }
 
@@ -529,6 +528,14 @@ final class Settings {
             return d != null ? d.getRefreshRate() : 60f;
         } catch (Exception e) {
             return 60f;
+        }
+    }
+
+    private static String versionName(Context ctx) {
+        try {
+            return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
         }
     }
 

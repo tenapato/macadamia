@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <jni.h>
 
+#include "gpu/bbgpu.h"
 #include "gpu_driver.h"
 extern "C" void runtime_memory_reserve(void);
 
@@ -42,6 +43,7 @@ struct Args {
     std::string files_dir;
     std::string external_dir;
     std::string app0;  // the game dump, found by GameLocator.java
+    std::string checks;  // macadamia: run the checks, write their results into this folder and quit (Checks.java)
 };
 
 Args ParseArgs(int argc, char** argv) {
@@ -63,6 +65,8 @@ Args ParseArgs(int argc, char** argv) {
             a.external_dir = v;
         else if (k == "--app0")
             a.app0 = v;
+        else if (k == "--checks")
+            a.checks = v;
         else
             LOGW("unknown argument %s", k.c_str());
     }
@@ -198,7 +202,7 @@ int main(int argc, char* argv[]) {
         LOGE("SDL_Init: %s", SDL_GetError());
         return 1;
     }
-    SDL_Window* window = SDL_CreateWindow("SotC", 0, 0, SDL_WINDOW_FULLSCREEN);
+    SDL_Window* window = SDL_CreateWindow("Macadamia", 0, 0, SDL_WINDOW_FULLSCREEN);
     if (!window) {
         LOGE("SDL_CreateWindow: %s", SDL_GetError());
         return 1;
@@ -212,8 +216,11 @@ int main(int argc, char* argv[]) {
     report += ok ? vk.Report() : std::string("Vulkan init FAILED\n");
     LogLines(report);
     if (!args.external_dir.empty()) WriteText(args.external_dir + "/m0-report.txt", report);
+    if (!args.checks.empty()) WriteText(args.checks + "/vulkan.txt", report);
     if (!ok) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SotC", "Vulkan init failed, see logcat (tag SotC).", window);
+        // macadamia: the home screen shows the report of a failed check
+        if (args.checks.empty())
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Macadamia", "Vulkan init failed, see logcat (tag Macadamia).", window);
         SDL_Quit();
         return 1;
     }
@@ -225,10 +232,11 @@ int main(int argc, char* argv[]) {
     std::string m1 = "SotC-Android M1 report\n";
     const char* selftest = getenv("SOTC_SELFTEST");
     bool m1_ok;
-    if (selftest && selftest[0] == '1') {
+    if (!args.checks.empty() || (selftest && selftest[0] == '1')) {
         m1_ok = sotc::guest::RunM1SelfTest(args.files_dir, &m1);
         LogLines(m1);
         if (!args.external_dir.empty()) WriteText(args.external_dir + "/m1-report.txt", m1);
+        if (!args.checks.empty()) WriteText(args.checks + "/cpu.txt", m1);
     } else {
         std::string error;
         m1_ok = sotc::guest::GuestCpu::Get().Init(args.files_dir, &error);
@@ -251,6 +259,9 @@ int main(int argc, char* argv[]) {
     float stick_x = 0.0f, stick_y = 0.0f;
     uint64_t frames = 0;
     uint64_t last_report = SDL_GetTicksNS();
+    constexpr uint64_t kCheckFrames = 240;
+    uint64_t drawn = 0, failed = 0;
+    const uint64_t draw_start = SDL_GetTicksNS();
 
     while (running) {
         SDL_Event e;
@@ -327,7 +338,30 @@ int main(int argc, char* argv[]) {
             rgb[c] = tint[c] + light * 0.5f + 0.15f * std::sin(hue * 6.2831853f + c * 2.0943951f) + boost[c];
             boost[c] *= 0.92f;
         }
-        if (!vk.DrawFrame(rgb[0], rgb[1], rgb[2])) vk.RecreateSwapchain();
+        const bool frame_ok = vk.DrawFrame(rgb[0], rgb[1], rgb[2]);
+        if (!frame_ok) vk.RecreateSwapchain();
+        if (!args.checks.empty()) {
+            frame_ok ? ++drawn : ++failed;
+            if (drawn + failed == kCheckFrames) {
+                char text[128];
+                snprintf(text, sizeof(text), "drawn %llu\nfailed %llu\nfps %.1f\ndone\n", static_cast<unsigned long long>(drawn),
+                         static_cast<unsigned long long>(failed), kCheckFrames * 1e9 / double(SDL_GetTicksNS() - draw_start));
+                WriteText(args.checks + "/frames.txt", text);
+                // macadamia: last, the renderer that games use: its Vulkan device, presenter and command processor. It stops the process when
+                // the driver lacks something it needs, so "starting" is written first.
+                vk.DestroySurface();
+                WriteText(args.checks + "/renderer.txt", "starting\n");
+                const std::string user = args.external_dir + "/user";
+                bbgpu_register_kernel();
+                const BbGpuConfig config{"Macadamia", "CHECKS", user.c_str(), 0x05050001, 0, 1920, 1080};
+                const bool ready = bbgpu_init(&config) == 0;
+                snprintf(text, sizeof(text), "%s\nsymbols %u\n", ready ? "ready" : "failed", bbgpu_symbol_count());
+                WriteText(args.checks + "/renderer.txt", text);
+                // Its threads have no orderly end without a game; HomeActivity gets the result when this process is gone.
+                LOGI("checks done, renderer %s", ready ? "ready" : "failed");
+                _exit(0);
+            }
+        }
 
         ++frames;
         const uint64_t now = SDL_GetTicksNS();

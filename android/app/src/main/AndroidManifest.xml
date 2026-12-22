@@ -9,16 +9,10 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- The player's game dump is read where it is (e.g. "PlayStation 4" on the SD card). -->
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-    <!-- Updates from the GitHub releases of the project (Updater.java): read the latest one,
-         download its APK and hand it to the package installer (the player confirms). -->
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
-        android:label="Shadow of the Colossus"
-        android:icon="@mipmap/ic_launcher"
+        android:label="Macadamia"
+        android:icon="@drawable/ic_launcher"
         android:appCategory="game"
         android:isGame="true"
         android:allowBackup="false"
@@ -26,29 +20,24 @@
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
-        <!-- The launcher (settings, game folder, GPU driver), as SotC-PC's launcher. -->
         <activity
-            android:name=".LauncherActivity"
+            android:name=".HomeActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:label="Shadow of the Colossus"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
-            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation">
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- The game, in its own process: closing it frees all of its memory and the next start is clean. -->
+        <!-- The game (for now, the checks) in its own process: closing it frees all of its memory and the next start is clean.
+             Not singleInstance, unlike the upstream: HomeActivity waits for its result. -->
         <activity
-            android:name=".SotcActivity"
+            android:name=".GameActivity"
             android:exported="false"
             android:process=":game"
-            android:label="Shadow of the Colossus"
-            android:launchMode="singleInstance"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"
             android:preferMinimalPostProcessing="true"

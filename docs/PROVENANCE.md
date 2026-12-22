@@ -4,6 +4,8 @@
 |---|---|---|---|
 | `compiler/` | [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89 and contributors, imported with its history | `6ebb33b` | GPL-3.0-or-later with section 7 terms ([ADDITIONAL_TERMS.md](../compiler/ADDITIONAL_TERMS.md)); third-party parts in [NOTICES](../compiler/NOTICES) |
 | `compiler/src` (five fixes) | [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY, `patches/rebuild-tool/0001`–`0005` | `0b962d1` | GPL-3.0-or-later |
+| `android/` | [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem and contributors, with code of shadPS4 and SotC-PC (`gpu/VENDOR.txt`, `runtime/VENDOR.txt`) | `682117c` | GPL-2.0-or-later |
+| `android/externals/` | Submodules at the commits the project above uses | see `git submodule status` | each its own, collected by `scripts/licenses.sh` |
 | `tests/recomp/` | Written for Macadamia. `GuestState` in `host/host.cpp` follows the layout in `compiler/docs/RECOMP_ABI.md` | – | GPL-3.0-or-later |
 
 FEX is not in this repository: `compiler/fetch-fex.sh` downloads FEX 2609.1 (MIT) when the compiler is built. FEX does not accept
@@ -30,7 +32,21 @@ This is a modified version of the Rebuild Tool, not an official release of it. `
 Not adapted yet: the documents in `compiler/docs/` and `compiler/README.md`, which still
 describe the original tool.
 
+## What Macadamia changed in `android/`
+
+Left out of the import (`scripts/vendor-sotc-android.sh`), so not in this repository or its history:
+
+- **`runtime_ngs2.c`**, the software mixer from HayatoG/tlg_pc: it is marked "GPL-2.0" without "or later", which cannot be combined with
+  GPL-3.0. `android_stubs.c` makes the silent stand-ins of `runtime_sotc.c` answer instead: games will have no sound through that library
+  until we have our own mixer, or permission for this one. Do not copy from that file.
+- Artwork of the game (icons, launcher pictures, screenshots), and the updater, which would replace this app with the upstream's.
+
+Changed: name, package, icon and manifest; `HomeActivity` and `Checks` replace the launcher; `GameActivity` only runs the checks; the system
+driver is the default. `build.sh` builds on a Mac and puts the recompiler into the APK.
+
 ## Taking fixes from upstream
+
+For `android/`: `scripts/vendor-sotc-android.sh <commit>`, then `git subtree merge --prefix=android vendor/sotc-android`. For `compiler/`:
 
 `git fetch upstream-recompiler && git subtree merge --prefix=compiler upstream-recompiler/main`, where `upstream-recompiler` is a remote for the
 Rebuild Tool. Then run `tests/recomp/run.py` and update the commit above.
