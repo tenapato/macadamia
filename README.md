@@ -10,6 +10,12 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 - **First game:** Shadow of the Colossus
 - **Plan:** [docs/PLAN.md](docs/PLAN.md)
 
+## Releases
+
+[Releases](https://github.com/tenapato/macadamia/releases) has the recompiler for Android, for developers. [CHANGELOG.md](CHANGELOG.md) lists what changed. There is no app yet.
+
+`scripts/release.sh` builds, packs and tests a release; `scripts/release.sh --publish` also puts it on GitHub.
+
 ## Build and test the recompiler
 
 On an Apple Silicon Mac with the Xcode command line tools and Homebrew:

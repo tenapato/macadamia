@@ -25,6 +25,7 @@ ap.add_argument('--work', type=Path, default=ROOT / 'build/recomp-tests')
 ap.add_argument('-v', '--verbose', action='store_true')
 ap.add_argument('--no-reference', action='store_true', help='do not run the x86-64 code (no Rosetta): the recompiled builds are only compared with each other')
 ap.add_argument('--device', action='store_true', help='also recompile and run on the phone connected with adb')
+ap.add_argument('--phone-tool', type=Path, default=ROOT / 'compiler/out/android', help='folder with the Android recompiler and its bundle')
 ap.add_argument('--bench', action='store_true', help='measure the speed of recompiled code')
 args = ap.parse_args()
 W = args.work.resolve()
@@ -196,7 +197,7 @@ def check_core():
 
 # ---------------------------------------------------------------- the phone
 NDK = ROOT / 'compiler/.local-deps/android/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64/bin'
-PHONE_TOOL = ROOT / 'compiler/out/android'
+PHONE_TOOL = args.phone_tool.resolve()
 THERE = '/data/local/tmp/macadamia'
 NDK_CXX = [NDK / 'clang++', '--target=aarch64-linux-android30', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static-libstdc++']
 
