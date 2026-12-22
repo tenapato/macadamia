@@ -1,6 +1,8 @@
 # Macadamia: plan
 
-2026-12-21. Merged from two independent drafts. Performance numbers are the upstream authors' own. We have built and run nothing yet.
+2026-12-21. Merged from two independent drafts. Performance numbers are the upstream authors' own. Test device: AYN Thor Max (16 GB).
+
+**Status:** C0 is nearly done. Both synthetic programs run as ARM64 code on a Mac (`tests/recomp/run.py`); the comparison with the original x86-64 code is still to be run. Nothing has run on the Thor yet.
 
 **Goal:** our own open-source repo: one Android app that recompiles PS4 games from the user's own dump, on the device, with a profile per game. First game: Shadow of the Colossus (SotC) on the AYN Thor.
 
@@ -93,5 +95,4 @@ A profile holds: title and exact file hashes, module order, required system call
 
 ## Open questions
 
-1. Thor RAM: 8, 12 or 16 GB?
-2. SotC dump: region and version? Are Dark Souls III and Gravity Rush Remastered available later?
+1. SotC dump: region and version? Are Dark Souls III and Gravity Rush Remastered available later?
