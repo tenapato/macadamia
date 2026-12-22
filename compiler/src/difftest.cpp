@@ -353,6 +353,7 @@ int main(int argc, char** argv) {
   unsigned inputs = 6, jobs = 22, seed = 1;
   uint64_t dumpLo = 0, dumpHi = 0; std::string dumpFile; // --dump-range <lo> <hi> <file>: the image bytes of [lo, hi) (for objdump -b binary), then exit
   bool verbose = false;
+  TsoLevel tsoLevel = TsoLevel::Off; bool tsoAlignCheck = true, lockDmb = false; // --tso=<level> [--tso-unaligned=trap] [--lock-dmb]: the lowered side at that memory ordering level
   for (int i = 1; i < argc; ++i) {
     auto is = [&](const char* s) { return !strcmp(argv[i], s); };
     auto arg = [&]() -> const char* { if (i + 1 >= argc) { fprintf(stderr, "missing argument\n"); exit(2); } return argv[++i]; };
@@ -370,7 +371,12 @@ int main(int argc, char** argv) {
     else if (is("--high-addresses")) { base = 0x200000000000ull; BufA = 0x300000000000ull; BufB = 0x300000100000ull; StackBase = 0x300000200000ull; }
     else if (is("--out")) outFile = arg();
     else if (is("-v")) verbose = true;
+    else if (!strncmp(argv[i], "--tso=", 6)) { if (!parseTsoLevel(argv[i] + 6, tsoLevel)) { fprintf(stderr, "--tso=off|mono|full|paranoid\n"); return 2; } }
+    else if (is("--tso-unaligned=trap")) tsoAlignCheck = false;
+    else if (is("--tso-unaligned=check")) tsoAlignCheck = true;
+    else if (is("--lock-dmb")) lockDmb = true;
     else { fprintf(stderr, "usage: bb-recomp-difftest --elf <eboot.elf> [--limit n] [--every n] [--inputs n] [--seed n] [--func hex] [--jobs n] [--out file] [-v]\n"
+                    "  --tso=off|mono|full|paranoid [--tso-unaligned=trap] [--lock-dmb]: the memory ordering level of the lowered side (default off)\n"
                     "  --boot <boot-linked.bin> --prx-dir <dir> [--module <name>]: the runtime's image (eboot + libc.prx + libSceFios2.prx); --module keeps one module's functions\n"); return 2; }
   }
   ElfImage img; std::string err;
@@ -427,7 +433,7 @@ int main(int argc, char** argv) {
   for (uint64_t a : {BufA, BufB, StackBase})
         if (mmap((void*)a, a == StackBase ? StackSize : BufSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != (void*)a) { fprintf(stderr, "mmap failed\n"); _exit(3); }
       g_shared = (NativeRegs*)mmap(nullptr, sizeof(NativeRegs), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-      LiftOptions lo; lo.gapUnits = true; lo.multiblock = true;
+      LiftOptions lo; lo.gapUnits = true; lo.multiblock = true; lo.tso = tsoLevel;
       TargetSpec ts; ts.aarch64 = false; ts.opt = 1;
       // a fresh JIT every few hundred functions: ORC slows down with thousands of modules
       std::unique_ptr<Jit> jitp;
@@ -437,6 +443,7 @@ int main(int argc, char** argv) {
         jitp->liftBase = base;
         for (auto& sg : img.loads) jitp->imageSize = std::max(jitp->imageSize, sg.vaddr + sg.memsz);
         jitp->calleeSaved = false;
+        jitp->tsoAlignCheck = tsoAlignCheck; jitp->lockDmb = lockDmb;
       };
       newJit();
       g_allowSyscalls = false;

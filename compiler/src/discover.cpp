@@ -46,6 +46,99 @@ std::vector<uint64_t> readEntryList(const char* path, std::string& err) {
   return out;
 }
 
+// ---- memory ordering levels (--tso, --tso-ranges)
+const char* tsoLevelName(TsoLevel l) {
+  switch (l) {
+  case TsoLevel::Off: return "off";
+  case TsoLevel::Mono: return "mono";
+  case TsoLevel::Full: return "full";
+  case TsoLevel::Paranoid: return "paranoid";
+  }
+  return "?";
+}
+bool parseTsoLevel(const std::string& s, TsoLevel& out) {
+  for (TsoLevel l : {TsoLevel::Off, TsoLevel::Mono, TsoLevel::Full, TsoLevel::Paranoid})
+    if (s == tsoLevelName(l)) { out = l; return true; }
+  return false;
+}
+
+void TsoRanges::addPoint(uint64_t a, TsoLevel l) {
+  points[a] = Hit {l, (uint32_t)lines++};
+  if (l != TsoLevel::Off) anyAbove = true;
+}
+void TsoRanges::addSpan(uint64_t lo, uint64_t hi, TsoLevel l) {
+  const Hit h {l, (uint32_t)lines++};
+  if (lo >= hi) return;
+  if (l != TsoLevel::Off) anyAbove = true;
+  // Paint [lo, hi) over what is there: cut the piece that starts before lo, drop or cut the pieces inside.
+  auto it = spans.lower_bound(lo);
+  if (it != spans.begin()) {
+    auto p = std::prev(it);
+    if (p->second.first > lo) {
+      const auto old = p->second;
+      p->second.first = lo;
+      if (old.first > hi) spans[hi] = old;
+    }
+  }
+  it = spans.lower_bound(lo);
+  while (it != spans.end() && it->first < hi) {
+    const auto old = it->second;
+    it = spans.erase(it);
+    if (old.first > hi) { spans[hi] = old; break; }
+  }
+  spans[lo] = {hi, h};
+}
+bool TsoRanges::lookup(uint64_t start, uint64_t end, TsoLevel& out) const {
+  bool found = false;
+  Hit best {TsoLevel::Off, 0};
+  auto take = [&](const Hit& h) { if (!found || h.line > best.line) best = h; found = true; };
+  auto s = spans.upper_bound(start);
+  if (s != spans.begin()) { --s; if (start < s->second.first) take(s->second.second); }
+  for (auto p = points.lower_bound(start); p != points.end() && p->first < std::max(end, start + 1); ++p) take(p->second);
+  if (found) out = best.level;
+  return found;
+}
+bool TsoRanges::read(const char* path, std::string& err) {
+  FILE* f = fopen(path, "r");
+  if (!f) { err = std::string("cannot open ") + path; return false; }
+  char line[1024];
+  unsigned no = 0;
+  while (fgets(line, sizeof line, f)) {
+    ++no;
+    const char* p = line;
+    auto blanks = [&] { while (*p == ' ' || *p == '\t') ++p; };
+    auto bad = [&](const char* why) { err = std::string(path) + ":" + std::to_string(no) + ": " + why; fclose(f); return false; };
+    blanks();
+    if (*p == '#' || *p == '\n' || *p == '\r' || !*p) continue;
+    if (!strncmp(p, "miss ", 5)) p += 5;
+    blanks();
+    auto addr = [&](uint64_t& a) {
+      if (*p == '+') ++p;
+      char* e = nullptr;
+      a = strtoull(p, &e, 16);
+      const bool ok = e != p;
+      p = e;
+      return ok;
+    };
+    uint64_t lo = 0, hi = 0;
+    if (!addr(lo)) return bad("no address");
+    const bool span = *p == '-';
+    if (span) { ++p; if (!addr(hi) || hi <= lo) return bad("bad range (lo-hi, hi above lo)"); }
+    blanks();
+    TsoLevel l = TsoLevel::Full;
+    // The level word, when the rest of the line starts with one; anything else there (the fields of a misses log, a comment) is not ours.
+    if (*p && *p != '#' && *p != '\n' && *p != '\r') {
+      size_t n = 0;
+      while (p[n] && p[n] != ' ' && p[n] != '\t' && p[n] != '\n' && p[n] != '\r' && p[n] != '#') ++n;
+      TsoLevel w;
+      if (parseTsoLevel(std::string(p, n), w)) l = w;
+    }
+    if (span) addSpan(lo, hi, l); else addPoint(lo, l);
+  }
+  fclose(f);
+  return true;
+}
+
 DiscoverResult discoverEntries(const ElfImage& img, std::vector<Func>& funcs, std::map<uint64_t, std::vector<uint64_t>>& entryUnits, const LiftOptions& liftOpt, unsigned jobs,
                                const std::vector<uint64_t>* extra) {
   DiscoverResult res;

@@ -117,6 +117,7 @@ bool Jit::compile(uint64_t from, uint64_t hi) {
       lo.aarch64 = false; lo.hiddenUnits = false; lo.calleeSaved = j.calleeSaved; lo.resumeEntries = j.resumeEntries; lo.storeFlagsAtCalls = true;
       lo.isKnownUnit = [](uint64_t) { return false; };
       lo.hookSites = j.hookSites;
+      lo.tsoAlignCheck = j.tsoAlignCheck; lo.lockDmb = j.lockDmb;
       lo.stableHookRefs = true;
       ul.reset(new UnitLowerer(*ctx, *mod, lo));
     }

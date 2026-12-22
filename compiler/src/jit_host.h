@@ -46,6 +46,7 @@ class Jit {
   bool resumeEntries = false;           // lower with resume entries (call-return blocks re-enterable with the resume flag)
   const HookSites* hookSites = nullptr; // native hook sites of the units compiled from now on (the lifter must have been given forceGuestOpcode for them)
   bool calleeSaved = false;             // false: reload everything after calls (exact); true: the game's setting
+  bool tsoAlignCheck = true, lockDmb = false; // LowerOptions (the level comes from the LiftOptions)
 
   Lifter lifter;
   TargetSpec spec;

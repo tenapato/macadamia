@@ -148,9 +148,12 @@ void setConfig(const LiftOptions& o) {
     Config::Initialize();
     Config::Set(Config::CONFIG_IS64BIT_MODE, "1");
     Config::Set(Config::CONFIG_MULTIBLOCK, o.multiblock ? "1" : "0");
-    Config::Set(Config::CONFIG_TSOENABLED, o.tso ? "1" : "0");
-    Config::Set(Config::CONFIG_VECTORTSOENABLED, o.tso ? "1" : "0");
-    Config::Set(Config::CONFIG_MEMCPYSETTSOENABLED, o.tso ? "1" : "0");
+    // Memory ordering is chosen per function (LiftOptions::tsoLevelOf) and applied by the lowering: FEX's own TSO switches stay off, and a function
+    // above Off is lifted with ForceTSO, which turns every operand that is not RSP-based into LoadMemTSO/StoreMemTSO. MemcpySetTSO only makes the
+    // single (not `rep`) movs/stos take that same path under ForceTSO; without ForceTSO it changes nothing in the IR.
+    Config::Set(Config::CONFIG_TSOENABLED, "0");
+    Config::Set(Config::CONFIG_VECTORTSOENABLED, "0");
+    Config::Set(Config::CONFIG_MEMCPYSETTSOENABLED, o.tsoAllOff() ? "0" : "1");
     Config::Set(Config::CONFIG_HALFBARRIERTSOENABLED, "0");
     Config::Set(Config::CONFIG_X87REDUCEDPRECISION, "1");
     Config::Set(Config::CONFIG_DISABLETELEMETRY, "1");
@@ -276,6 +279,14 @@ jt::Ins jtInst(const X86Tables::DecodedInst& d) {
   r.flagSafe = is("MOV") || is("LEA") || is("MOVZX") || is("MOVSXD") || starts("MOVSX") || is("PUSH") || is("POP") || is("NOP") || starts("PREFETCH") ||
                is("CDQE") || is("CDQ") || is("CQO") || is("CBW") || is("CWDE") || is("CWD") ||
                starts("VMOV") || starts("MOVAP") || starts("MOVUP") || starts("MOVDQ") || is("MOVSS"); // vector moves: the scheduler puts them between cmp and ja (`cmp r15d, 5 ; vmovss xmm1, [..] ; ja`)
+  // SSE/AVX arithmetic, shuffles and extracts leave EFLAGS alone too: clang schedules whole runs of them between a switch's cmp and its ja
+  // (DS3 +0x8a365f: `cmp rcx, 7`, then ten vmulps/vhaddps/vextractps, then `ja` at +0x8a3699; the bound was missed, the table only scanned,
+  // the function granular, and a case reached the dispatcher: the AOT miss +0x8a3d80). The vector instructions that do write EFLAGS are
+  // not: (v)(u)comis*, (v)ptest, vtestp*, (v)pcmp[ei]str*, and x87 (fcomi ...); nor the VEX-encoded GPR instructions of BMI that set flags.
+  if (!r.flagSafe && d.TableInfo && (d.TableInfo->Flags & X86Tables::InstFlags::FLAGS_XMM_FLAGS) && n[0] != 'F' && !strstr(n, "COMI") && !strstr(n, "PTEST") &&
+      !strstr(n, "TESTP") && !strstr(n, "PCMPESTR") && !strstr(n, "PCMPISTR") && !is("ANDN") && !starts("BLS") && !is("BZHI") && !is("BEXTR") &&
+      !is("POPCNT") && !is("LZCNT") && !is("TZCNT") && r.kind == jt::K::Other)
+    r.flagSafe = true;
   if (r.kind == jt::K::Clobber) {
     // The registers the instruction writes, so that a table base held in another register survives it: `cltq` between the base lea and the
     // jump does not touch r11 (the unresolved switch of CSChrThread's +0x210eb7c). Anything not listed clobbers everything.
@@ -367,6 +378,7 @@ struct Lifter::Impl {
     std::vector<uint64_t> instAt;     // granular functions: image vaddr of every instruction lifted
   };
   bool granular = false;             // the function being lifted gets granular entries: a GuestOpcode marker at every instruction
+  TsoLevel tso = TsoLevel::Off;      // the memory ordering level of the function being lifted
   bool generate(uint64_t rip, uint64_t lo, uint64_t hi, Gen& g);
   void decode(uint64_t rip, uint64_t lo, uint64_t hi, const std::set<uint64_t>& seeds);
   std::vector<jt::Jump> analyseJumps(uint64_t lo, uint64_t hi, Gen* g);
@@ -458,7 +470,8 @@ std::vector<jt::Jump> Lifter::Impl::analyseJumps(uint64_t lo, uint64_t hi, Gen* 
     auto opText = [](const jt::Op& o) { char b[96]; switch (o.k) { case jt::Op::Reg: snprintf(b, sizeof b, "r%u", o.reg); break; case jt::Op::Imm: snprintf(b, sizeof b, "#%ld", (long)o.imm); break;
       case jt::Op::Mem: snprintf(b, sizeof b, "[%s b%d i%d*%u %+ld]", o.rip ? "rip" : "", o.base, o.index, o.scale, (long)o.imm); break; default: snprintf(b, sizeof b, "-"); } return std::string(b); };
     for (auto& j : r) {
-      fprintf(stderr, "jump @%#lx: %s targets=%zu\n", (unsigned long)(j.pc - img.base), jt::whyName(j.why), j.targets.size());
+      fprintf(stderr, "jump @%#lx: %s targets=%zu table=%#lx entries=%u\n", (unsigned long)(j.pc - img.base), jt::whyName(j.why), j.targets.size(),
+              (unsigned long)(j.table ? j.table - img.base : 0), j.entries);
       auto it = std::lower_bound(ins.begin(), ins.end(), j.pc, [](const jt::Ins& a, uint64_t pc) { return a.pc < pc; });
       for (size_t k = (size_t)(it - ins.begin()) >= 10 ? (it - ins.begin()) - 10 : 0; k <= (size_t)(it - ins.begin()); ++k) {
         auto* d = raw[ins[k].pc];
@@ -545,7 +558,7 @@ bool Lifter::Impl::generate(uint64_t GuestRIP, uint64_t lo, uint64_t hi, Gen& g)
         auto Fn = TableInfo->OpcodeDispatcher.OpDispatch;
         OD.ResetHandledLock();
         OD.ResetDecodeFailure();
-        OD.SetForceTSO((DecodedInfo->Flags & X86Tables::DecodeFlags::FLAG_FORCE_TSO) ? IR::ForceTSOMode::ForceEnabled : IR::ForceTSOMode::NoOverride);
+        OD.SetForceTSO((tso != TsoLevel::Off || (DecodedInfo->Flags & X86Tables::DecodeFlags::FLAG_FORCE_TSO)) ? IR::ForceTSOMode::ForceEnabled : IR::ForceTSOMode::NoOverride);
         std::invoke(Fn, OD, DecodedInfo);
         if (OD.HadDecodeFailure()) {
           HadDispatchError = true;
@@ -700,14 +713,19 @@ void Lifter::lift(const Func& f, FuncResult& r, std::vector<uint32_t>* opCounts,
   impl_->fnJumps.clear();
   impl_->granular = impl_->opt.granularAll || (impl_->opt.granularFuncs && impl_->opt.granularFuncs->count(f.start));
   r.granular = impl_->granular;
+  impl_->tso = impl_->opt.tsoLevelOf(f.start, f.end);
   Impl::Gen g;
   std::vector<uint64_t> extraEntries, retSites, outTargets, leaTargets; // gap unit entries (host addresses), setjmp return sites and out-of-function branch targets (image vaddrs)
   impl_->tables.clear();
   std::map<uint64_t, jt::Jump> jmps; // distinct indirect jumps of the function (image vaddr -> best outcome over its units)
+  // Every unit's own copy of each register jump (image vaddrs: the jump, its switch cases in that unit), and the unit entries of the function.
+  std::vector<std::pair<uint64_t, std::vector<uint64_t>>> copies;
+  std::set<uint64_t> unitAt;
   auto noteJumps = [&](const Impl::Gen& gu) {
     for (auto& j : gu.jumps) {
       jt::Jump jv = j; jv.pc -= impl_->img.base; jv.table = jv.table ? jv.table - impl_->img.base : 0;
       for (auto& t : jv.targets) t -= impl_->img.base;
+      if (!jv.memForm) copies.push_back({jv.pc, jv.targets});
       auto [it, fresh] = jmps.emplace(jv.pc, jv);
       if (!fresh && it->second.targets.empty() && !jv.targets.empty()) it->second = jv;
     }
@@ -719,6 +737,7 @@ void Lifter::lift(const Func& f, FuncResult& r, std::vector<uint32_t>* opCounts,
   if (sigsetjmp(jb, 1) == 0) {
     // Adds the IR of the last generate() to the totals.
     auto account = [&](uint64_t entry, bool extra, const Impl::Gen& gu) {
+      unitAt.insert(entry - impl_->img.base);
       auto IR = impl_->th->OpDispatcher->ViewIR();
       auto count = [&](const IR::IROp_Header* op) {
         ++cnt[op->Op]; ++r.irOps;
@@ -731,6 +750,7 @@ void Lifter::lift(const Func& f, FuncResult& r, std::vector<uint32_t>* opCounts,
       if (sink) {
         UnitMeta meta;
         meta.granular = impl_->granular;
+        meta.tso = impl_->tso;
         if (meta.granular) {
           // Each instruction boundary belongs to one unit of the function, the first that decoded it (the entry unit, then the gap and secondary
           // units): the units duplicate code (a secondary entry repeats what follows it), and a switch entry and a block split for every copy would
@@ -873,6 +893,26 @@ void Lifter::lift(const Func& f, FuncResult& r, std::vector<uint32_t>* opCounts,
           char b[160]; snprintf(b, sizeof b, "%#lx %s", (unsigned long)pc, jt::whyName(j.why));
           r.jmpExamples.push_back(b);
         }
+      }
+      // The outcome above is the best over the units, but each unit lowers its own copy of a jump: a copy without some case of the table (its unit
+      // could not resolve it, or the case lies before the unit's entry, out of its reach) sends that case through the dispatcher, which needs a unit
+      // entry there. The case is only a block of the unit that resolved the table (DS3 +0xb8b8f0 before patch 0003: its entry unit, lifted first,
+      // did not find the table base of the jump at +0xb8c0db, its secondary unit +0xb8bd2d did; the case +0xb8c26c was no entry; Bloodborne
+      // +0x67b200: the case +0x67b230 lies before the secondary unit +0x67b235). Such cases are exits of the unit to addresses inside the function:
+      // like the others (analyseJumps), discovery makes them entry units. Until they are, the jump is weak: the function gets granular entries.
+      std::set<uint64_t> weakPc, lacking, split;
+      for (auto& w : r.weakJumps) weakPc.insert(w.pc);
+      for (auto& [pc, mine] : copies) {
+        auto it = jmps.find(pc);
+        if (it == jmps.end() || it->second.targets.empty() || weakPc.count(pc)) continue; // (a weak jump makes the function granular anyway)
+        for (uint64_t t : it->second.targets)
+          if (!std::binary_search(mine.begin(), mine.end(), t) && !unitAt.count(t)) { lacking.insert(t); split.insert(pc); }
+      }
+      for (uint64_t pc : split) { const jt::Jump& j = jmps[pc]; r.weakJumps.push_back({pc, (uint8_t)jt::Why::OtherUnit, j.table, j.entries, false}); }
+      if (!lacking.empty()) {
+        r.outTargets.insert(r.outTargets.end(), lacking.begin(), lacking.end());
+        std::sort(r.outTargets.begin(), r.outTargets.end());
+        r.outTargets.erase(std::unique(r.outTargets.begin(), r.outTargets.end()), r.outTargets.end());
       }
     }
     tl_jmp = nullptr;

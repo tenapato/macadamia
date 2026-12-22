@@ -148,6 +148,10 @@ void mapFixed(uint64_t addr, size_t size) {
 
 std::string hex(uint64_t v) { char b[32]; snprintf(b, sizeof b, "0x%016lx", (unsigned long)v); return b; }
 
+// --tso=<level> [--tso-unaligned=trap] [--lock-dmb]: the tests run through the lowering of that memory ordering level (values only: the host is x86).
+TsoLevel g_tsoLevel = TsoLevel::Off;
+bool g_tsoAlignCheck = true, g_lockDmb = false;
+
 // Returns the one-line verdict: PASS | FAIL <why> | UNSUP <ops> | LIFT <why> | CRASH <why>
 std::string runTest(const Test& t, int opt) {
   const Config& c = t.cfg;
@@ -163,10 +167,11 @@ std::string runTest(const Test& t, int opt) {
 
   static ElfImage img; // base 0: IR addresses are the guest addresses
   img.base = 0;
-  LiftOptions lo; lo.gapUnits = false; lo.multiblock = true;
+  LiftOptions lo; lo.gapUnits = false; lo.multiblock = true; lo.tso = g_tsoLevel;
   TargetSpec ts; ts.aarch64 = false; ts.opt = opt;
   Jit jit(img, lo, ts);
   g_jit = &jit;
+  jit.tsoAlignCheck = g_tsoAlignCheck; jit.lockDmb = g_lockDmb;
   jit.rangeEnd = [codeHi](uint64_t t) -> uint64_t { return t >= CodeBase && t < codeHi ? codeHi : 0; };
   if (!jit.err.empty()) return "FAIL jit init: " + jit.err;
 
@@ -823,6 +828,10 @@ int main(int argc, char** argv) {
     else if (is("-O0")) opt = 0; else if (is("-O1")) opt = 1; else if (is("-O2")) opt = 2;
     else if (is("-v")) verbose = true;
     else if (is("--list")) listAll = true;
+    else if (!strncmp(argv[i], "--tso=", 6)) { if (!parseTsoLevel(argv[i] + 6, g_tsoLevel)) { fprintf(stderr, "--tso=off|mono|full|paranoid\n"); return 2; } }
+    else if (is("--tso-unaligned=trap")) g_tsoAlignCheck = false;
+    else if (is("--tso-unaligned=check")) g_tsoAlignCheck = true;
+    else if (is("--lock-dmb")) g_lockDmb = true;
     else if (is("--resume-selftest")) resumeTest = true;
     else if (is("--hook-selftest")) hookTest = true;
     else if (is("--granular-selftest")) granularTest = true;

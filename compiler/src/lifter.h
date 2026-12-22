@@ -14,9 +14,38 @@
 #include <string>
 #include <vector>
 
+// x86 memory ordering (TSO) on the weakly ordered target, per function (docs/COMPILER.md, "Memory ordering"):
+//   Off       plain loads and stores (what the shipped FEX config does: TSOEnabled=0)
+//   Mono      guest accesses of 1, 2, 4, 8 bytes that are not RSP-based are monotonic atomics: still ldr/str, but the compiler may no longer
+//             hoist, forward or drop them (it treats plain accesses as free of data races)
+//   Full      those accesses are acquire loads / release stores (ldapr / stlr), `rep movs/stos` get a full barrier before and after
+//   Paranoid  Full, plus the stack (RSP-based operands, push, pop), x87 and vector accesses (16 bytes: two ordered 8-byte halves)
+enum class TsoLevel : uint8_t { Off = 0, Mono = 1, Full = 2, Paranoid = 3 };
+const char* tsoLevelName(TsoLevel l);
+bool parseTsoLevel(const std::string& s, TsoLevel& out);
+
+// --tso-ranges: per-function levels over the default. A line is `[miss] [+]<hex>[-[+]<hex>] [off|mono|full|paranoid]` ('#' comments; no word: full).
+// A single address names the function that holds it; a range `a-b` names the functions that start in [a, b). The last matching line wins.
+struct TsoRanges {
+  struct Hit { TsoLevel level; uint32_t line; };
+  std::map<uint64_t, Hit> points;                       // single addresses
+  std::map<uint64_t, std::pair<uint64_t, Hit>> spans;   // disjoint [lo, hi) pieces of the ranges, later lines painted over earlier ones
+  size_t lines = 0;
+  bool anyAbove = false;                                // a line asks for more than Off
+  bool read(const char* path, std::string& err);
+  void addPoint(uint64_t a, TsoLevel l);
+  void addSpan(uint64_t lo, uint64_t hi, TsoLevel l);
+  bool lookup(uint64_t start, uint64_t end, TsoLevel& out) const; // false: no line names the function [start, end)
+};
+
 struct LiftOptions {
   bool multiblock = true;     // whole function as one IR unit (the shipped config, Multiblock=1)
-  bool tso = false;           // TSOEnabled; the game runs with it off (fex-compatible.json)
+  TsoLevel tso = TsoLevel::Off;           // --tso=<level>: the level of every function no range line names
+  const TsoRanges* tsoRanges = nullptr;   // --tso-ranges (shared, owned by the caller, must outlive the lifters)
+  // The level of the function [start, end). A function above Off is lifted with FEX's forced TSO ops (LoadMemTSO/StoreMemTSO for every
+  // operand that is not RSP-based); an Off function is lifted exactly as without any of this.
+  TsoLevel tsoLevelOf(uint64_t start, uint64_t end) const { TsoLevel l = tso; if (tsoRanges) tsoRanges->lookup(start, end, l); return l; }
+  bool tsoAllOff() const { return tso == TsoLevel::Off && !(tsoRanges && tsoRanges->anyAbove); }
   bool gapUnits = true;       // lift code the entry unit does not reach (switch case bodies) as extra units
   bool switchTables = true;   // resolve jump tables: case targets become blocks of the unit, the jump a `switch`
   bool validate = false;      // also run FEX's IR validation pass (errors become a failure reason)
@@ -96,6 +125,7 @@ struct UnitMeta {
   std::vector<SwitchInfo> switches;
   uint64_t end = 0; /* image vaddr just past the last decoded byte of the unit (0: unknown) */
   bool granular = false;          // the unit gets an entry at every instruction boundary it holds (insts)
+  TsoLevel tso = TsoLevel::Off;   // the memory ordering level of the unit's function
   std::vector<uint64_t> insts;    // image vaddrs of the instruction boundaries the unit decoded (granular units only), sorted, unique
 };
 

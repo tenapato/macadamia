@@ -55,6 +55,7 @@ struct ShardStats {
   uint64_t funcs = 0, units = 0, unitsWithTrap = 0, trapSites = 0, irOps = 0, directCalls = 0, dispatchCalls = 0, relocConsts = 0;
   uint64_t liftFailed = 0, objBytes = 0, textBytes = 0;
   uint64_t granularUnits = 0, granularCases = 0;
+  uint64_t tsoLoads = 0, tsoStores = 0, tsoChecks = 0, tsoFences = 0, tsoFuncs[4] = {0, 0, 0, 0}; // ordered accesses (LowerResult), functions per level
   uint64_t volatileLoads = 0, resumeCases = 0, switches = 0, switchCases = 0, indJmps = 0, jmpResolved = 0, jmpScanned = 0, jmpMem = 0, jmpReg = 0, jmpFailed = 0, tableBytes = 0;
   std::vector<uint64_t> unitVaddrs;
   std::vector<uint64_t> hookSeen;   // hook site addresses that got a slot test in this shard
@@ -91,6 +92,7 @@ struct Sink : UnitSink {
     st.trapSites += lr.trapSites; st.irOps += lr.irOps; st.directCalls += lr.directCalls; st.dispatchCalls += lr.dispatchCalls;
     st.relocConsts += lr.relocConstants; st.switches += lr.switches; st.volatileLoads += lr.volatileLoads; st.switchCases += lr.switchCases; st.resumeCases += lr.resumeCases;
     st.granularUnits += lr.granularUnits; st.granularCases += lr.granularCases;
+    st.tsoLoads += lr.tsoLoads; st.tsoStores += lr.tsoStores; st.tsoChecks += lr.tsoChecks; st.tsoFences += lr.tsoFences;
     for (uint64_t v : lr.hookVaddr) st.hookSeen.push_back(v);
     if (!lr.unsupported.empty()) { ++st.unitsWithTrap; st.trapVaddrs.push_back(entry); for (auto& n : lr.unsupported) ++st.opUnits[n]; }
   }
@@ -377,8 +379,8 @@ struct KeyHash {
 };
 
 uint64_t* const* shardCounters(ShardStats& s, size_t& n) {
-  static thread_local uint64_t* p[24];
-  uint64_t* q[] = {&s.funcs, &s.units, &s.unitsWithTrap, &s.trapSites, &s.irOps, &s.directCalls, &s.dispatchCalls, &s.relocConsts, &s.liftFailed, &s.objBytes, &s.textBytes, &s.granularUnits,
+  static thread_local uint64_t* p[32];
+  uint64_t* q[] = {&s.tsoLoads, &s.tsoStores, &s.tsoChecks, &s.tsoFences, &s.tsoFuncs[0], &s.tsoFuncs[1], &s.tsoFuncs[2], &s.tsoFuncs[3], &s.funcs, &s.units, &s.unitsWithTrap, &s.trapSites, &s.irOps, &s.directCalls, &s.dispatchCalls, &s.relocConsts, &s.liftFailed, &s.objBytes, &s.textBytes, &s.granularUnits,
                    &s.granularCases, &s.volatileLoads, &s.resumeCases, &s.switches, &s.switchCases, &s.indJmps, &s.jmpResolved, &s.jmpScanned, &s.jmpMem, &s.jmpReg, &s.jmpFailed, &s.tableBytes};
   n = sizeof q / sizeof q[0];
   for (size_t i = 0; i < n; ++i) p[i] = q[i];
@@ -709,6 +711,8 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
   lo.resumeEntries = opt.resumeEntries;
   lo.isKnownUnit = [&starts](uint64_t v) { return std::binary_search(starts.begin(), starts.end(), v); };
   lo.dirtyCheck = opt.dirtyCheck;
+  lo.tsoAlignCheck = opt.tsoAlignCheck;
+  lo.lockDmb = opt.lockDmb;
   if (!hookSites.empty()) lo.hookSites = &hookSites;
   lo.stableHookRefs = true; // a unit names a site by its address, not by its place in the catalog (delta rebuild: the table object defines the symbols)
   lo.unitIndex = [&starts](uint64_t v) -> int64_t { auto it = std::lower_bound(starts.begin(), starts.end(), v); return it != starts.end() && *it == v ? it - starts.begin() : -1; };
@@ -732,7 +736,10 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     h.str(BBR_COMPILER_VERSION); h.u64(img.base); h.u64(imageHash); h.u64(img.file.size());
     h.u64(opt.target.aarch64); h.u64(opt.target.opt); h.str(opt.target.cpu); h.str(opt.target.features);
     h.u64(opt.storeFlagsAtCalls | opt.calleeSaved << 1 | opt.dirtyCheck << 2 | opt.resumeEntries << 3); h.u64((uint64_t)opt.granular);
-    h.u64(liftOpt.multiblock | liftOpt.tso << 1 | liftOpt.gapUnits << 2 | liftOpt.switchTables << 3 | liftOpt.passes << 4 | liftOpt.validate << 5 | liftOpt.granularAll << 6); h.str(liftOpt.host); h.u64(liftOpt.maxInst);
+    // Memory ordering: the levels are per function and go into the shard keys below, so a changed range file only rebuilds the shards it touches. A build
+    // that is Off everywhere keeps the key it had before the levels existed.
+    if (!liftOpt.tsoAllOff() || opt.lockDmb || opt.target.rcpcImmo) { h.str("tso"); h.u64(opt.tsoAlignCheck | opt.lockDmb << 1 | opt.target.rcpcImmo << 2 | !liftOpt.tsoAllOff() << 3); }
+    h.u64(liftOpt.multiblock | 0 << 1 | liftOpt.gapUnits << 2 | liftOpt.switchTables << 3 | liftOpt.passes << 4 | liftOpt.validate << 5 | liftOpt.granularAll << 6); h.str(liftOpt.host); h.u64(liftOpt.maxInst);
     h.u64(starts.size()); for (uint64_t v : starts) h.u64(v);
     h.u64(granular.size()); for (uint64_t v : granular) h.u64(v);
     h.u64(funcs.size()); for (const Func& f : funcs) { h.u64(f.start); h.u64(f.end); h.u64(f.kind); }
@@ -764,6 +771,7 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
       KeyHash h = globalKey;
       h.u64(k); h.u64(bound[k]); h.u64(bound[k + 1]);
       for (size_t j = bound[k]; j < bound[k + 1]; ++j) h.u64(todo[j]);
+      if (!liftOpt.tsoAllOff()) for (size_t j = bound[k]; j < bound[k + 1]; ++j) h.u64((uint64_t)liftOpt.tsoLevelOf(funcs[todo[j]].start, funcs[todo[j]].end));
       auto in = [&](uint64_t v) { return v >= hullLo[k] && v < hullHi[k]; };
       for (const auto& [va, hs] : hookSites) {
         bool hit = in(va);
@@ -873,6 +881,7 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
         FuncResult fr;
         lifter.lift(f, fr, nullptr, nullptr, nullptr, &sink);
         ++st.funcs;
+        ++st.tsoFuncs[(unsigned)liftOpt.tsoLevelOf(f.start, f.end) & 3];
         st.indJmps += fr.indJmps; st.jmpResolved += fr.jmpResolved; st.jmpScanned += fr.jmpScanned; st.jmpMem += fr.jmpMem; st.jmpReg += fr.jmpReg; st.jmpFailed += fr.jmpFailed; st.tableBytes += fr.tableBytes;
         if (fr.status == LiftStatus::Failed || fr.status == LiftStatus::Crashed) {
           ++st.liftFailed; ++st.units; st.unitVaddrs.push_back(f.start);
@@ -940,6 +949,8 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     tot.directCalls += s.directCalls; tot.dispatchCalls += s.dispatchCalls; tot.relocConsts += s.relocConsts; tot.liftFailed += s.liftFailed;
     tot.objBytes += s.objBytes; tot.textBytes += s.textBytes;
     tot.granularUnits += s.granularUnits; tot.granularCases += s.granularCases;
+    tot.tsoLoads += s.tsoLoads; tot.tsoStores += s.tsoStores; tot.tsoChecks += s.tsoChecks; tot.tsoFences += s.tsoFences;
+    for (int i = 0; i < 4; ++i) tot.tsoFuncs[i] += s.tsoFuncs[i];
     tot.resumeCases += s.resumeCases; tot.volatileLoads += s.volatileLoads; tot.switches += s.switches; tot.switchCases += s.switchCases; tot.indJmps += s.indJmps; tot.jmpResolved += s.jmpResolved; tot.jmpScanned += s.jmpScanned;
     tot.jmpMem += s.jmpMem; tot.jmpReg += s.jmpReg; tot.jmpFailed += s.jmpFailed; tot.tableBytes += s.tableBytes;
     for (auto& [n, c] : s.opUnits) tot.opUnits[n] += c;
@@ -1135,6 +1146,13 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
   say("indirect jmps %" PRIu64 ": %" PRIu64 " jump tables (%" PRIu64 " bounded + %" PRIu64 " scanned, %.2f MB of tables), %" PRIu64 " jmp [mem], %" PRIu64 " jmp reg tail calls, %" PRIu64 " table-like unresolved; %" PRIu64 " lowered as switch (%" PRIu64 " cases)\n",
       tot.indJmps, tot.jmpResolved + tot.jmpScanned, tot.jmpResolved, tot.jmpScanned, tot.tableBytes / 1e6, tot.jmpMem, tot.jmpReg, tot.jmpFailed, tot.switches, tot.switchCases);
   say("spin-wait loads (loops without stores or synchronisation) lowered volatile: %" PRIu64 "\n", tot.volatileLoads);
+  if (!liftOpt.tsoAllOff() || opt.lockDmb) {
+    say("memory ordering: --tso=%s%s%s%s%s, unaligned=%s, target features %s; functions off %" PRIu64 ", mono %" PRIu64 ", full %" PRIu64 ", paranoid %" PRIu64 "\n", tsoLevelName(liftOpt.tso),
+        liftOpt.tsoRanges ? ", ranges sha256 " : "", liftOpt.tsoRanges ? opt.tsoRangesSha.c_str() : "", liftOpt.tsoRanges ? (" (" + std::to_string(liftOpt.tsoRanges->lines) + " lines)").c_str() : "",
+        opt.lockDmb ? ", lock-dmb" : "", opt.tsoAlignCheck ? "check" : "trap", opt.target.aarch64 ? targetFeatures(opt.target).c_str() : "(x86-64 host)",
+        tot.tsoFuncs[0], tot.tsoFuncs[1], tot.tsoFuncs[2], tot.tsoFuncs[3]);
+    say("  atomic loads %" PRIu64 ", atomic stores %" PRIu64 ", alignment tests %" PRIu64 ", barriers %" PRIu64 "\n", tot.tsoLoads, tot.tsoStores, tot.tsoChecks, tot.tsoFences);
+  }
   if (tot.granularUnits) say("granular entries: %" PRIu64 " units (%" PRIu64 " functions), %" PRIu64 " entry points in their dispatch switches\n", tot.granularUnits, granularAll ? tot.funcs : (uint64_t)granular.size(), tot.granularCases);
   if (opt.resumeEntries) say("resume entries: %" PRIu64 " call-return blocks reachable through the unit-entry resume switch\n", tot.resumeCases);
   if (!catalog.groups.empty() || !catalog.hooks.empty()) {
@@ -1166,3 +1184,5 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
   if (g_sf) fclose(g_sf);
   return 0;
 }
+
+std::string bbrSha256OfFile(const std::string& path) { return sha256OfFile(path); }

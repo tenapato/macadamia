@@ -49,9 +49,18 @@ static void usage() {
         "  --base <hex>         host address of image vaddr 0 (default 0x2b00000000: no plain constant of the game falls in it;\n"
         "                       a multiple of 4 GB below 0x8000000000, so that it also fits a 39-bit address space; others are tried when it cannot be mapped)\n"
 #endif
-        "  --host <profile>     target features: armv8.2 | armv8.4 (default) | armv9\n"
+        "  --host <profile>     target features: armv8.2 | armv8.4 (default) | armv9; armv9 (the AYN Thor), or any profile with +rcpc-immo appended\n"
+        "                       (armv8.4+rcpc-immo), lets ordered accesses use ldapur/stlur. Never for the Galaxy S10: they are undefined there\n"
         "  --no-multiblock      one basic block per unit (FEX default is multiblock; the game ships Multiblock=1)\n"
-        "  --tso                lift with x86 TSO memory ordering (the game runs with it off)\n"
+        "  --tso=<level>        x86 memory ordering on the ARM target, off | mono | full | paranoid (default off; --tso alone is full):\n"
+        "                       mono: guest loads/stores are monotonic atomics (still ldr/str; the compiler may not hoist, forward or drop them);\n"
+        "                       full: acquire loads and release stores (ldapr/stlr) except RSP-based operands, push and pop, a barrier around rep movs/stos;\n"
+        "                       paranoid: full plus the stack, x87 and vector accesses (an oracle build, slow)\n"
+        "  --tso-ranges <file>  per-function levels: lines `[miss] +<hex>[-+<hex>] [off|mono|full|paranoid]` (no word: full; '#' comments). An address names\n"
+        "                       the function holding it, a range the functions starting in it; the last matching line wins\n"
+        "  --tso-unaligned=check|trap   an ordered 2/4/8-byte access tests its address and takes a plain access with a barrier when unaligned (check, the\n"
+        "                       default), or is emitted without the test (trap: the runtime must emulate the faulting instruction; nothing does yet)\n"
+        "  --lock-dmb           a full barrier after every lock-prefixed operation (diagnostic)\n"
         "  --no-gap-units       do not lift code the entry unit does not reach as extra units\n"
         "  --no-switch-tables   do not resolve jump tables (indirect jmps go through the dispatcher)\n"
         "  --no-discovery       skip the search for code without an FDE (data pointers, branch targets outside every function)\n"
@@ -173,6 +182,9 @@ static int recompRun(int argc, char** argv) {
   uint64_t base = kDefaultLiftBase;  // see elf_image.h
   bool scanOnly = false, nice = true, dump = false, noSecondary = false, noDiscovery = false;
   CensusOptions co;
+  static TsoRanges tsoRanges;
+  std::string tsoRangesFile;
+  bool rcpcImmo = false, tsoAlignCheck = true, lockDmb = false;
 #ifdef BB_RECOMP_LLVM
   CompileOptions cc;
   bool shardsSet = false, jobsSet = false;
@@ -198,9 +210,19 @@ static int recompRun(int argc, char** argv) {
     else if (is("--limit")) co.limit = strtoull(arg(), nullptr, 0);
     else if (is("--every")) co.every = std::max<uint64_t>(1, strtoull(arg(), nullptr, 0));
     else if (is("--base")) { base = strtoull(arg(), nullptr, 16); baseSet = true; }
-    else if (is("--host")) co.lift.host = arg();
+    else if (is("--host")) {
+      co.lift.host = arg();
+      const std::string sfx = "+rcpc-immo";
+      if (co.lift.host.size() > sfx.size() && co.lift.host.compare(co.lift.host.size() - sfx.size(), sfx.size(), sfx) == 0) { co.lift.host.resize(co.lift.host.size() - sfx.size()); rcpcImmo = true; }
+      if (co.lift.host == "armv9") rcpcImmo = true;
+    }
     else if (is("--no-multiblock")) co.lift.multiblock = false;
-    else if (is("--tso")) co.lift.tso = true;
+    else if (is("--tso")) co.lift.tso = TsoLevel::Full;
+    else if (!strncmp(argv[i], "--tso=", 6)) { if (!parseTsoLevel(argv[i] + 6, co.lift.tso)) usageExit(); }
+    else if (is("--tso-ranges")) tsoRangesFile = arg();
+    else if (is("--tso-unaligned=check")) tsoAlignCheck = true;
+    else if (is("--tso-unaligned=trap")) tsoAlignCheck = false;
+    else if (is("--lock-dmb")) lockDmb = true;
     else if (is("--no-gap-units")) co.lift.gapUnits = false;
     else if (is("--no-switch-tables")) co.lift.switchTables = false;
     else if (is("--no-secondary")) noSecondary = true;
@@ -266,6 +288,33 @@ static int recompRun(int argc, char** argv) {
     printf("%016" PRIx64 "\n", h);
     return 0;
   }
+#endif
+  if (!tsoRangesFile.empty()) {
+    std::string e;
+    tsoRanges = TsoRanges();
+    if (!tsoRanges.read(tsoRangesFile.c_str(), e)) { bbrError("--tso-ranges: %s", e.c_str()); return 1; }
+    co.lift.tsoRanges = &tsoRanges;
+    printf("memory ordering: default %s, %zu range lines from %s\n", tsoLevelName(co.lift.tso), tsoRanges.lines, tsoRangesFile.c_str());
+  }
+#ifdef BB_RECOMP_LLVM
+  cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb;
+  if (!tsoRangesFile.empty()) cc.tsoRangesSha = bbrSha256OfFile(tsoRangesFile);
+#ifdef BB_RECOMP_PLAYER
+  {
+    // libbbaot.json names the ordering of a build that is not Off everywhere (an Off build's json is what it always was).
+    std::string x;
+    if (!co.lift.tsoAllOff() || lockDmb) {
+      x = "  \"tso\": " + jsonStr(tsoLevelName(co.lift.tso)) + ",\n";
+      if (!tsoRangesFile.empty()) x += "  \"tso_ranges_sha256\": " + jsonStr(cc.tsoRangesSha) + ",\n";
+      x += std::string("  \"tso_unaligned\": ") + jsonStr(tsoAlignCheck ? "check" : "trap") + ",\n";
+      if (lockDmb) x += "  \"lock_dmb\": true,\n";
+      x += "  \"target_features\": " + jsonStr(targetFeatures(cc.target)) + ",\n";
+    }
+    setAotJsonExtra(x);
+  }
+#endif
+#else
+  (void)rcpcImmo; (void)tsoAlignCheck; (void)lockDmb;
 #endif
   co.jobs = std::min(co.jobs, 22u); // 2 of 24 cores stay free on the dev PC
 #ifndef _WIN32

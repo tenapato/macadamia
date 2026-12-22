@@ -40,6 +40,14 @@ void initLlvmTargets() {
   });
 }
 
+std::string targetFeatures(const TargetSpec& t) {
+  // +rcpc (Armv8.3 LRCPC, on every target device): an acquire load is ldapr, which is what x86 ordering needs; without it LLVM picks ldar, which
+  // also orders the load after earlier stores and costs far more. Code without acquire loads (the Off and Mono levels) is the same with or without.
+  std::string feat = t.features.empty() ? "+v8.2a,+lse,+crc,+fp-armv8,+neon,+rcpc" : t.features;
+  if (t.rcpcImmo) feat += ",+rcpc-immo";
+  return feat;
+}
+
 static Triple tripleOf(const TargetSpec& t) { return Triple(t.aarch64 ? "aarch64-unknown-linux-android30" : "x86_64-unknown-linux-gnu"); }
 
 std::unique_ptr<TargetMachine> makeTargetMachine(const TargetSpec& t, bool jit) {
@@ -51,7 +59,7 @@ std::unique_ptr<TargetMachine> makeTargetMachine(const TargetSpec& t, bool jit) 
   std::string cpu = t.cpu, feat = t.features;
   if (t.aarch64) {
     if (cpu.empty()) cpu = "generic";
-    if (feat.empty()) feat = "+v8.2a,+lse,+crc,+fp-armv8,+neon";
+    feat = targetFeatures(t);
   } else {
     if (cpu.empty()) cpu = sys::getHostCPUName().str();
     if (feat.empty()) {

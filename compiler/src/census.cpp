@@ -155,7 +155,7 @@ int runCensus(const ElfImage& img, const std::vector<Func>& funcs, const CensusO
     size_t pseudo = 0; for (auto& f : funcs) pseudo += f.kind != 0;
     both("image:            %zu functions (%zu FDE functions + %zu without an FDE: module starts, PLT stubs, discovered thunks) in %.1f MB; %" PRIu64 " functions censused (every %" PRIu64 ")\n", funcs.size(), funcs.size() - pseudo, pseudo, t.bytes / 1e6, nf, opt.every);
   }
-  both("config:           multiblock=%d tso=%d passes=%d host=%s jobs=%u\n", opt.lift.multiblock, opt.lift.tso, opt.lift.passes, opt.lift.host.c_str(), opt.jobs);
+  both("config:           multiblock=%d tso=%s passes=%d host=%s jobs=%u\n", opt.lift.multiblock, tsoLevelName(opt.lift.tso), opt.lift.passes, opt.lift.host.c_str(), opt.jobs);
   both("time:             %.2f s wall (%.0f functions/s, %.0f x86 instr/s)\n", secs, nf / secs, (t.insts + t.extraInsts) / secs);
   both("clean:            %" PRIu64 " (%.3f%%)\n", t.byStatus[0], 100.0 * t.byStatus[0] / nf);
   both("partial:          %" PRIu64 " (%.3f%%)  [lifted, but a block was cut short at an unhandled instruction]\n", t.byStatus[1], 100.0 * t.byStatus[1] / nf);

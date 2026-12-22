@@ -31,7 +31,7 @@ exercised too. Inputs where either side faults or times out are skipped (random 
 calls into imports end in a jump to an unresolved stub); functions with `rdtsc` are skipped. Writes to the data segment
 are allowed and undone after each lowered run. Result: `out/recomp/difftest.txt`.
 
-Options: `--host armv8.2|armv8.4|armv9`, `--no-multiblock`, `--no-passes`, `--tso`, `--validate`,
+Options: `--host armv8.2|armv8.4|armv9`, `--no-multiblock`, `--no-passes`, `--tso=<level>`, `--validate`,
 `--no-gap-units`, `--jobs`, `--every N`. The process renices itself to 19 and uses at most 22 threads.
 `--boot out/boot-linked.bin [--prx-dir <sce_module>] --module libc.prx` tests one module of the runtime's image (the functions of
 `libc.prx`; calls may leave it). The native oracle is the real 80-bit x87 unit, while the lowering is FEX's reduced-precision x87: functions
@@ -91,6 +91,17 @@ and to check a list without compiling (about 2 s):
 
 `--dump-units` writes the unit table (`unit <entry> <end> <extra> <function> <granular>`), the granular functions and the weak (unresolved or only scanned) indirect jumps with the reason.
 
+Each unit lowers its own copy of a jump table, so the jump counts as resolved only when every unit that holds it can take every case: a case that one unit
+lacks (it could not resolve the table that a later unit of the function did, or the case lies before its entry) is an exit to an address inside the function,
+which discovery makes an entry unit; until it is one the jump is weak (`resolved by another unit of the function only`) and the function granular. When the
+walks back from a jump do not find the table base (a base kept in a register across a loop, set before it and again on the way back to its head), it is taken
+from the definitions that reach the jump over every path of the unit, when they all are the same `lea reg, [rip+T]`; a bound counts with it only when the strict walk found it.
+
+The bound's `cmp idx, N` may sit up to 16 instructions before its `ja`/`jae`, with only flag-preserving instructions between them: moves, `lea`, and SSE/AVX
+instructions other than the ones that set EFLAGS ((v)(u)comis*, (v)ptest, vtestp*, (v)pcmp[ei]str*; x87 is never counted). clang schedules runs of vector
+arithmetic there (DS3 +0x89d830: ten `vmulps`/`vhaddps`/`vextractps` between `cmp rcx, 7` and `ja`); a bound missed that way left the table only scanned,
+the function granular, and its cases to the dispatcher. DS3: 72 more tables bounded (3,609 bounded + 29 scanned), 28 granular functions (was 94).
+
 ### The runtime's image: eboot + linked modules, discovery, secondary entries
 
     bb-recomp --elf out/eboot.elf --boot out/boot-linked.bin [--prx-dir <game>/sce_module] ...
@@ -106,6 +117,39 @@ boot file. Steps before lifting (each prints a line): the non-FDE entries (modul
 
 Compile resources: `--plan-only` prints the plan; the shard and worker counts follow the available RAM (`--mem-fraction`, default
 0.6; `BBR_FAKE_MEM_GB=12` pretends a smaller PC). `BBR_DEBUG_JUMPS=1` prints the instructions before every indirect jump.
+
+### Memory ordering (`--tso=off|mono|full|paranoid`, `--tso-ranges`)
+
+x86 keeps the order of a thread's stores and of its loads (TSO); ARM does not, and LLVM treats plain loads and stores as free of data races,
+so it may hoist, forward, reorder or drop them. The level says how guest memory accesses are lowered, per function:
+
+| level | operands that are not RSP-based, 1/2/4/8 bytes | RSP-based operands, push/pop, x87 and vector element accesses | 16-byte vectors | `rep movs/stos` |
+|---|---|---|---|---|
+| `off` (default) | plain `ldr`/`str` | plain | plain | plain |
+| `mono` | monotonic atomics: still `ldr`/`str`, kept and kept in order by the compiler | plain | plain | plain |
+| `full` | acquire / release: `ldapr` / `stlr` | plain | plain | `dmb ish` before and after |
+| `paranoid` | as `full` | as `full` | two ordered 8-byte halves | as `full` |
+
+- A function above `off` is lifted with FEX's forced TSO ops (`LoadMemTSO`/`StoreMemTSO` for every operand that is not RSP-based, which is FEX's
+  own stack exemption); the lowering then picks the access from the unit's level. An `off` function is lifted and lowered exactly as before the
+  levels existed, so a build that is `off` everywhere is byte for byte the old one.
+- `ldapr`/`stlr` need a naturally aligned address (without LSE2 any unaligned one faults, with it one that crosses 16 bytes), and LLVM turns an
+  under-aligned atomic into a library call. So an ordered access of 2, 4 or 8 bytes tests its address first (`tst x, #size-1; b.ne`); the unaligned
+  path is FEX's half barrier: `ldr; dmb ishld` for a load, `dmb ish; str` for a store. `--tso-unaligned=trap` leaves the test out (the runtime
+  would have to emulate the faulting instruction; nothing does yet).
+- Target features: `+rcpc` in every build (an acquire load is `ldapr`, not the much stronger `ldar`). `--host armv9`, or `+rcpc-immo` appended to
+  a profile (`--host armv8.4+rcpc-immo`), adds `+rcpc-immo`: `ldapur`/`stlur` take an offset and save an `add`. Only for a target that has
+  them (the AYN Thor); they are undefined on a Cortex-A76 (Galaxy S10).
+- `--tso-ranges <file>`: per-function levels over the default. Lines are `[miss] +<hex>[-+<hex>] [off|mono|full|paranoid]` (the syntax of
+  `--extra-entries` plus a level word; no word means `full`; `#` comments). An address names the function that holds it, a range the functions
+  that start in it; the last matching line wins. The shard keys of `--resume` hold the levels of the shard's functions, so a changed range
+  file rebuilds only the shards it touches.
+- `--lock-dmb`: a `dmb ish` after every `lock` operation (diagnostic: on x86 a locked operation is a full barrier; an LSE atomic is not one for
+  the accesses around it).
+- The compile summary names the level, the range file's SHA-256, the feature string and the counts (atomic loads and stores, alignment tests,
+  barriers); `libbbaot.json` of a build that is not `off` everywhere gets `tso`, `tso_ranges_sha256`, `tso_unaligned`, `target_features`.
+- Tests: `bb-recomp-asmtest --tso=<level>` and `bb-recomp-difftest --tso=<level>` run the same tests through that level's lowering on the
+  x86-64 host (values, not ordering: x86 hardware is TSO).
 
 ### LLVM modes
 
@@ -246,8 +290,9 @@ and `so <size> <sha256>`. Function indices, counts, keys and hashes only: no cod
   X87_F64 suite above. The eboot, re-run with `--every 8` (20,370 functions) after the change: 7,490 ok, 3 mismatch (xmm, the known `rcpps`/NaN
   classes), the harness no longer reports "not liftable" for functions that an earlier call had already compiled (`liftfail`: duplicate symbol).
 - The lowering follows the Arm64 JIT op by op. Lowered: every op the census lists (204 of 424), the scalar and vector ops FEX's tests use,
-  and the x87 ops of the reduced mode. Not lowered: the 80-bit F80 arithmetic ops (`X87ReducedPrecision=0`: the game does not use it), AES/SHA/PCLMUL,
-  `VPCMP*STRX`, FMA (`VFMLA*`), masked loads/stores and gathers.
+  the x87 ops of the reduced mode, and the SSE4.2 string compares (`VPCMPISTRX`/`VPCMPESTRX`: inline vector IR specialised on the
+  control byte, giving the value FEX's fallback handler returns; Dark Souls III's libc.prx uses them in `strncmp`/`strncpy`). Not lowered: the 80-bit F80
+  arithmetic ops (`X87ReducedPrecision=0`: the game does not use it), AES/SHA/PCLMUL, FMA (`VFMLA*`), masked loads/stores and gathers.
 
 ## What the census found at step 1 (CUSA03173 eboot, armv8.4 profile, Multiblock=1, TSO off; before jump table resolution: see above for the current numbers)
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jumptable.h"
 #include <algorithm>
+#include <set>
 #include <unordered_map>
 
 namespace jt {
@@ -14,6 +15,7 @@ const char* whyName(Why w) {
   case Why::NoBound: return "table found, index not bounded by cmp/ja or and";
   case Why::BadTable: return "table entries do not point into the function";
   case Why::MemTarget: return "jmp [mem]";
+  case Why::OtherUnit: return "resolved by another unit of the function only (a unit's copy lacks cases that are no unit entry)";
   }
   return "?";
 }
@@ -35,11 +37,23 @@ struct Flow {
   const std::vector<Ins>& ins;
   std::unordered_map<uint64_t, size_t> idxOf;                 // pc -> index
   std::unordered_multimap<uint64_t, size_t> takenFrom;        // branch target -> index of the conditional jump to it
+  std::unordered_multimap<uint64_t, size_t> jumpFrom;         // branch target -> index of the direct jmp to it
   explicit Flow(const std::vector<Ins>& v) : ins(v) {
     for (size_t i = 0; i < v.size(); ++i) {
       idxOf[v[i].pc] = i;
       if (v[i].kind == K::Jcc && v[i].src.k == Op::Imm) takenFrom.emplace(v[i].pc + v[i].size + v[i].src.imm, i);
+      if (v[i].kind == K::Jmp && v[i].src.k == Op::Imm) jumpFrom.emplace(v[i].pc + v[i].size + v[i].src.imm, i);
     }
+  }
+  // Every instruction of the unit that can run right before ins[k]: the one before it if it falls through, and every direct jmp/jcc to it.
+  void preds(size_t k, std::vector<size_t>& out) const {
+    out.clear();
+    if (k > 0) {
+      const Ins& p = ins[k - 1];
+      if (p.pc + p.size == ins[k].pc && p.kind != K::Jmp && p.kind != K::JmpInd && p.kind != K::Ret) out.push_back(k - 1);
+    }
+    for (auto r = takenFrom.equal_range(ins[k].pc); r.first != r.second; ++r.first) out.push_back(r.first->second);
+    for (auto r = jumpFrom.equal_range(ins[k].pc); r.first != r.second; ++r.first) out.push_back(r.first->second);
   }
   // The instruction executed before ins[k]: the one right before it if it falls through, else the conditional jump
   // that branches to it. -1 when there is none (or several). `taken` tells which way the jump went.
@@ -55,6 +69,50 @@ struct Flow {
     return (long)r.first->second;
   }
 };
+
+// The table base when the walks in analyze() do not find it: the definitions of register `reg` that reach ins[from], over every path of the
+// unit (fall-through and every direct jmp/jcc; the walks follow one predecessor, and the loose pass reads the code in address order). A switch
+// inside a loop keeps its base in a register set before the loop and again where the loop runs back to its head after a call; in address
+// order a cold call sits between them (DS3 +0xb8b8f0: `lea r9, [rip+T]` at +0xb8bcc9 before the loop, an assertion call at +0xb8bd1c, the
+// head at +0xb8bfa0 reached by `jmp` from the lea and by `jne` from the latch, the jump at +0xb8c0db). The base counts only when every path
+// back from ins[from] meets `lea reg, [rip+T]` with one and the same T (through register copies) before anything else writes the register:
+// another instruction, a call (it clobbers the caller-saved registers), the unit's entry or an instruction no direct path reaches (a case of a
+// table, entered by an indirect jump) end the search without a base.
+bool baseByFlow(const std::vector<Ins>& ins, const Flow& w, size_t from, uint8_t reg, uint64_t entry, uint64_t& val) {
+  constexpr size_t MaxStates = 1 << 16;
+  std::vector<std::pair<size_t, uint8_t>> work {{from, reg}};  // (k, r): the value of r right before ins[k] runs
+  std::set<std::pair<size_t, uint8_t>> seen {{from, reg}};
+  std::vector<size_t> ps;
+  bool have = false;
+  while (!work.empty()) {
+    const auto [k, r] = work.back();
+    work.pop_back();
+    if (ins[k].pc == entry) return false;
+    w.preds(k, ps);
+    if (ps.empty()) return false;
+    for (size_t p : ps) {
+      const Ins& q = ins[p];
+      uint32_t wm = writeMask(q);
+      if (q.kind == K::Call || q.kind == K::CallInd) wm = 0xfc7; // rax rcx rdx rsi rdi r8-r11 (SysV)
+      uint8_t next = r;
+      if (wm >> r & 1) {
+        if (q.kind == K::Lea && q.src.k == Op::Mem && q.src.rip && q.src.base < 0 && q.src.index < 0 && q.dst.k == Op::Reg && q.dst.reg == r) {
+          const uint64_t v = q.pc + q.size + q.src.imm;
+          if (have && v != val) return false;
+          val = v; have = true;
+          continue;
+        }
+        if (q.kind != K::Mov || q.dst.k != Op::Reg || q.dst.reg != r || q.src.k != Op::Reg) return false;
+        next = q.src.reg; // a copy: follow its source
+      }
+      if (seen.insert({p, next}).second) {
+        if (seen.size() > MaxStates) return false;
+        work.push_back({p, next});
+      }
+    }
+  }
+  return have;
+}
 } // namespace
 
 std::vector<Jump> analyze(const std::vector<Ins>& ins, const Env& env) {
@@ -122,10 +180,11 @@ std::vector<Jump> analyze(const std::vector<Ins>& ins, const Env& env) {
       // cmp esi, N ; ja ; ... [tbl+rcx*4]`); it counts once the walk reaches that copy with X untouched in between.
       if (!haveBound && p->kind == K::Jcc && ((!taken && (p->cc == 7 || p->cc == 3)) || (taken && (p->cc == 6 || p->cc == 2))) && at > 0) {
         // The cmp may not sit right before the jcc: the scheduler puts flag-preserving instructions (mov, lea ...) between them
-        // (`cmp rax, 11 ; mov rdx, [rbp-0x680] ; ja default`), as long as they do not write the compared register.
+        // (`cmp rax, 11 ; mov rdx, [rbp-0x680] ; ja default`), as long as they do not write the compared register. Up to 16 of them: DS3
+        // has 9 and 10 vector instructions between the cmp and the ja of two switches of +0x89d830 (Ins::flagSafe covers SSE/AVX).
         const Ins* q = nullptr;
         uint32_t between = 0;
-        for (size_t b = at, back = 0; b > 0 && back < 8; --b, ++back) {
+        for (size_t b = at, back = 0; b > 0 && back < 16; --b, ++back) {
           const Ins& pi = ins[b - 1];
           if (pi.pc + pi.size != ins[b].pc) break;
           if (pi.kind == K::Cmp) { q = &pi; break; }
@@ -158,8 +217,14 @@ std::vector<Jump> analyze(const std::vector<Ins>& ins, const Env& env) {
       kk = m;
       visit(&ins[kk], kk, taken);
     }
+    const bool strictBound = haveBound;
     if (!broken && !done()) {
       for (unsigned loose = 0; kk > 0 && loose < 32768 && !broken && !done(); ++loose) { --kk; visit(&ins[kk], kk, false); }
+    }
+    if (!haveBase || broken) {
+      // The base by the control flow. Only a bound the strict walk found counts with it (one from the loose pass is a guess: without a bound
+      // the table is scanned, and the function stays granular).
+      if (baseByFlow(ins, w, k, (uint8_t)load->src.base, env.lo, baseVal)) { haveBase = true; broken = false; haveBound = strictBound; }
     }
     if (!haveBase || broken) { j.why = Why::NoBase; out.push_back(std::move(j)); continue; }
 
@@ -171,7 +236,10 @@ std::vector<Jump> analyze(const std::vector<Ins>& ins, const Env& env) {
     // too large: `and idx, 31` for a table of 13 entries; the next object in .text follows the table), and at the
     // start of another table of the function (the next `lea base, [rip+T]` target above this one: a scan without a
     // bound would read the next table as more entries, against the wrong base) or at the end of the function.
-    uint64_t stop = env.hi;
+    // DS3 (and other titles) keep their tables in a read-only data area far from the code: only a table inside the
+    // function is bounded by the function's end; a table outside it ends at the bound, at the next table base
+    // (below) or at the first entry that is no code address of this function.
+    uint64_t stop = (j.table >= env.lo && j.table < env.hi) ? env.hi : UINT64_MAX;
     for (const Ins& l : ins)
       if (l.kind == K::Lea && l.src.k == Op::Mem && l.src.rip && l.src.base < 0 && l.dst.k == Op::Reg) {
         const uint64_t a = l.pc + l.size + l.src.imm;

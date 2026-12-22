@@ -39,6 +39,10 @@ struct LowerOptions {
   std::function<std::string(uint64_t)> callName; // direct-call symbol of a target (isKnownUnit must be true for it); default unitName(vaddr)
   std::string defPrefix;                        // prefix of the functions defined here ("bbr_" when empty); variants use "bbrv<k>_"
   const HookSites* hookSites = nullptr;         // native hook sites (every unit that holds the instruction gets the slot test)
+  // Memory ordering (LiftOptions::tso; the level itself comes with each unit, UnitMeta::tso):
+  bool tsoAlignCheck = true;                    // an ordered access of 2, 4 or 8 bytes tests its address first; unaligned: a plain access with a barrier (the FEX half
+                                                // barrier). false (--tso-unaligned=trap): no test, the runtime must emulate the faulting ldapr/stlr
+  bool lockDmb = false;                         // --lock-dmb: a full barrier after every `lock` operation
   bool stableHookRefs = false;                  // reach a site's slot through the symbol bbr_hook_slot_<hex vaddr> (the table object defines it as &bbr_hook_slot[k]) and
                                                 // derive k at run time, so that no unit depends on the catalog order of the sites (delta rebuild); false: bbr_hook_slot[k] with k a constant
 };
@@ -55,6 +59,9 @@ struct LowerResult {
   std::vector<uint64_t> hookVaddr;      // ... their site addresses
   uint32_t switches = 0, switchCases = 0; // indirect jumps lowered as an LLVM switch over the unit's blocks, and their cases
   uint32_t volatileLoads = 0;           // guest loads in loops without stores, atomics or exits (spin-waits), lowered volatile
+  uint32_t tsoLoads = 0, tsoStores = 0; // guest loads / stores lowered as atomics (monotonic, or acquire / release)
+  uint32_t tsoChecks = 0;               // ... of which behind an alignment test (with the half-barrier path next to it)
+  uint32_t tsoFences = 0;               // barriers added for ordering (half-barrier paths, rep movs/stos, --lock-dmb)
 };
 
 // bbr_trap kinds (second argument of bbr_trap). Bit 63 set: unsupported IR op, low bits = op index.

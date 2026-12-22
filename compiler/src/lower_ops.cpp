@@ -5,6 +5,8 @@
 // zero-extends; 8/16-bit ops run as 32-bit ops); FPR values are <2 x i64>.
 #include "lower_impl.h"
 
+#include <llvm/IR/MDBuilder.h>
+
 using namespace llvm;
 
 namespace bbr {
@@ -43,7 +45,115 @@ static Value* shiftBy(IRBuilder<>& B, IR::ShiftType t, Value* v, unsigned amt) {
   return v;
 }
 
-Value* Lower::loadVal(Value* addr, unsigned bytes, bool fpr) {
+// ---- memory ordering (LiftOptions::tso)
+// Which accesses are ordered at which level:
+//   Mono      *TSO ops of 1, 2, 4, 8 bytes: monotonic atomics (ldr/str; no hoisting, forwarding or dropping by the compiler)
+//   Full      *TSO ops of 1, 2, 4, 8 bytes: acquire / release (ldapr / stlr with +rcpc)
+//   Paranoid  every guest access: those, the ones FEX leaves alone (RSP-based operands, push, pop, x87, vector elements) and the wider ones
+//             (16 bytes: two ordered 8-byte halves; other sizes: a plain access with a barrier)
+// Everything else is the plain access of the Off level. Context (guest state) accesses are never guest memory.
+Lower::MemOrd Lower::memOrd(unsigned bytes, bool tsoOp) const {
+  if (tso == TsoLevel::Off) return MemOrd::Plain;
+  const bool word = bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8;
+  if (tso == TsoLevel::Paranoid) return MemOrd::Ordered;
+  if (!tsoOp || !word) return MemOrd::Plain;
+  return tso == TsoLevel::Mono ? MemOrd::Mono : MemOrd::Ordered;
+}
+void Lower::tsoFence(bool full) {
+  B.CreateFence(full ? AtomicOrdering::SequentiallyConsistent : AtomicOrdering::Acquire);
+  ++res->tsoFences;
+}
+
+// An ordered load. An acquire load must be naturally aligned: LLVM turns an under-aligned atomic into a library call, and ldapr faults on an
+// address that is not (without LSE2: any unaligned one; with it: one that crosses 16 bytes). So the address is tested first; the unaligned
+// path is FEX's half barrier, a plain load followed by `dmb ishld`.
+Value* Lower::loadOrdered(Value* addr, unsigned bytes, MemOrd ord) {
+  Value* p = B.CreateIntToPtr(addr, Ptr);
+  auto* ty = iN(bytes * 8);
+  auto atomicLoad = [&](Type* t, Value* ptr, unsigned al, AtomicOrdering o) {
+    auto* l = B.CreateAlignedLoad(t, ptr, Align(al));
+    l->setAtomic(o);
+    ++res->tsoLoads;
+    return l;
+  };
+  auto plainThenBarrier = [&](Type* t) {
+    auto* l = B.CreateAlignedLoad(t, p, Align(1));
+    l->setVolatile(true);
+    tsoFence(false);
+    return l;
+  };
+  if (ord == MemOrd::Mono) return atomicLoad(ty, p, bytes, AtomicOrdering::Monotonic); // (ldr takes any address: no test)
+  const bool word = bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8;
+  if (!word && bytes != 16) return plainThenBarrier(ty);
+  const unsigned al = bytes == 16 ? 8 : bytes; // 16 bytes: two 8-byte halves
+  auto fast = [&]() -> Value* {
+    if (bytes != 16) return atomicLoad(ty, p, al, AtomicOrdering::Acquire);
+    Value* lo = atomicLoad(I64, p, 8, AtomicOrdering::Acquire);
+    Value* hi = atomicLoad(I64, B.CreateIntToPtr(B.CreateAdd(addr, c64(8)), Ptr), 8, AtomicOrdering::Acquire);
+    return B.CreateInsertElement(B.CreateInsertElement(PoisonValue::get(V128), lo, (uint64_t)0), hi, (uint64_t)1);
+  };
+  if (al == 1 || !m.O.tsoAlignCheck) return fast();
+  ++res->tsoChecks;
+  auto* fastBB = newBB("ldord");
+  auto* slowBB = newBB("ldhalf");
+  auto* done = newBB("lddone");
+  auto* br = B.CreateCondBr(B.CreateICmpEQ(B.CreateAnd(addr, c64(al - 1)), c64(0)), fastBB, slowBB);
+  br->setMetadata(LLVMContext::MD_prof, MDBuilder(C).createBranchWeights(2000, 1));
+  B.SetInsertPoint(fastBB);
+  Value* a = fast();
+  B.CreateBr(done);
+  B.SetInsertPoint(slowBB);
+  Value* b = plainThenBarrier(bytes == 16 ? V128 : ty);
+  B.CreateBr(done);
+  B.SetInsertPoint(done);
+  PHINode* phi = B.CreatePHI(a->getType(), 2);
+  phi->addIncoming(a, fastBB);
+  phi->addIncoming(b, slowBB);
+  return phi;
+}
+// An ordered store: a release store when the address is aligned, else `dmb ish` and a plain store.
+void Lower::storeOrdered(Value* addr, Value* v, unsigned bytes, MemOrd ord) {
+  Value* p = B.CreateIntToPtr(addr, Ptr);
+  auto atomicStore = [&](Value* x, Value* ptr, unsigned al, AtomicOrdering o) {
+    B.CreateAlignedStore(x, ptr, Align(al))->setAtomic(o);
+    ++res->tsoStores;
+  };
+  auto barrierThenPlain = [&] {
+    tsoFence(true);
+    B.CreateAlignedStore(v, p, Align(1))->setVolatile(true);
+  };
+  if (ord == MemOrd::Mono) { atomicStore(v, p, bytes, AtomicOrdering::Monotonic); return; }
+  const bool word = bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8;
+  if (!word && bytes != 16) { barrierThenPlain(); return; }
+  const unsigned al = bytes == 16 ? 8 : bytes;
+  auto fast = [&] {
+    if (bytes != 16) { atomicStore(v, p, al, AtomicOrdering::Release); return; }
+    atomicStore(B.CreateExtractElement(v, (uint64_t)0), p, 8, AtomicOrdering::Release);
+    atomicStore(B.CreateExtractElement(v, (uint64_t)1), B.CreateIntToPtr(B.CreateAdd(addr, c64(8)), Ptr), 8, AtomicOrdering::Release);
+  };
+  if (al == 1 || !m.O.tsoAlignCheck) { fast(); return; }
+  ++res->tsoChecks;
+  auto* fastBB = newBB("stord");
+  auto* slowBB = newBB("sthalf");
+  auto* done = newBB("stdone");
+  auto* br = B.CreateCondBr(B.CreateICmpEQ(B.CreateAnd(addr, c64(al - 1)), c64(0)), fastBB, slowBB);
+  br->setMetadata(LLVMContext::MD_prof, MDBuilder(C).createBranchWeights(2000, 1));
+  B.SetInsertPoint(fastBB);
+  fast();
+  B.CreateBr(done);
+  B.SetInsertPoint(slowBB);
+  barrierThenPlain();
+  B.CreateBr(done);
+  B.SetInsertPoint(done);
+}
+
+Value* Lower::loadVal(Value* addr, unsigned bytes, bool fpr, bool tsoOp) {
+  if (const MemOrd ord = memOrd(bytes, tsoOp); ord != MemOrd::Plain) {
+    Value* x = loadOrdered(addr, bytes, ord);
+    if (!fpr) return zx(x);
+    if (bytes == 16) return x;
+    return toV(B.CreateZExt(x, I128));
+  }
   Value* p = B.CreateIntToPtr(addr, Ptr);
   // In a loop that neither stores nor synchronises (a spin-wait such as `L: cmp eax, [r13 + 0x18]; jg L`), a plain load is
   // loop-invariant to LLVM: the backend hoists it and the loop never sees another thread's store (the game's main thread
@@ -55,7 +165,12 @@ Value* Lower::loadVal(Value* addr, unsigned bytes, bool fpr) {
   if (bytes == 16) return ld(V128);
   return toV(B.CreateZExt(ld(iN(bytes * 8)), I128));
 }
-void Lower::storeVal(Value* addr, Value* v, unsigned bytes, bool fpr) {
+void Lower::storeVal(Value* addr, Value* v, unsigned bytes, bool fpr, bool tsoOp) {
+  if (const MemOrd ord = memOrd(bytes, tsoOp); ord != MemOrd::Plain) {
+    Value* x = !fpr ? tr(v, bytes * 8) : bytes == 16 ? v : B.CreateTrunc(fromV(v), iN(bytes * 8));
+    storeOrdered(addr, x, bytes, ord);
+    return;
+  }
   Value* p = B.CreateIntToPtr(addr, Ptr);
   if (!fpr) B.CreateAlignedStore(tr(v, bytes * 8), p, Align(1));
   else if (bytes == 16) B.CreateAlignedStore(v, p, Align(1));
@@ -738,6 +853,10 @@ bool Lower::emitExtraOp(Ref node, IR::IROp_Header* op) {
     if (K(o->Direction, dk)) back = ConstantInt::get(I1, (int64_t)dk == -1);
     else back = B.CreateICmpNE(B.CreateAnd(A(o->Direction), c64(2)), c64(0));
     Value* bytes = B.CreateMul(n, c64(es));
+    // `rep stos` under Full and above: the block is written plainly, between two full barriers (what the thread stored before is ordered before
+    // the block, the block before what follows).
+    const bool barriers = tso >= TsoLevel::Full;
+    if (barriers) tsoFence(true);
     auto* pre = curBB();
     auto* loop = newBB("msloop");
     auto* done = newBB("msdone");
@@ -752,6 +871,7 @@ bool Lower::emitExtraOp(Ref node, IR::IROp_Header* op) {
     i->addIncoming(i1, loop);
     B.CreateCondBr(B.CreateICmpNE(i1, n), loop, done);
     B.SetInsertPoint(done);
+    if (barriers) tsoFence(true);
     def(node, B.CreateSelect(back, B.CreateSub(base, bytes), B.CreateAdd(base, bytes)));
     return true;
   }
@@ -807,6 +927,17 @@ bool Lower::emitMemOp(Ref node, IR::IROp_Header* op) {
   case OP_STOREMEM: {
     auto* o = op->C<IROp_StoreMem>();
     storeVal(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), A(o->Value), size, o->Class == RegClass::FPR);
+    return true;
+  }
+  // The TSO forms (a function above the Off level is lifted with them, lifter.cpp): the same access, ordered as the unit's level says.
+  case OP_LOADMEMTSO: {
+    auto* o = op->C<IROp_LoadMemTSO>();
+    def(node, loadVal(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), size, o->Class == RegClass::FPR, true));
+    return true;
+  }
+  case OP_STOREMEMTSO: {
+    auto* o = op->C<IROp_StoreMemTSO>();
+    storeVal(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), A(o->Value), size, o->Class == RegClass::FPR, true);
     return true;
   }
   case OP_LOADMEMPAIR: {
@@ -885,6 +1016,8 @@ bool Lower::emitMemOp(Ref node, IR::IROp_Header* op) {
     if (K(o->Direction, dk)) back = ConstantInt::get(I1, (int64_t)dk == -1);
     else back = B.CreateICmpNE(B.CreateAnd(A(o->Direction), c64(2)), c64(0));
     Value* bytes = B.CreateMul(n, c64(es));
+    const bool barriers = tso >= TsoLevel::Full; // `rep movs`: as `rep stos` above
+    if (barriers) tsoFence(true);
     auto* done = newBB("mcdone");
     auto* chk = newBB("mcchk");
     B.CreateCondBr(B.CreateICmpEQ(n, c64(0)), done, chk);
@@ -916,6 +1049,7 @@ bool Lower::emitMemOp(Ref node, IR::IROp_Header* op) {
     i->addIncoming(i1, loop);
     B.CreateCondBr(B.CreateICmpNE(i1, n), loop, done);
     B.SetInsertPoint(done);
+    if (barriers) tsoFence(true);
     setVar(o->OutDstAddress, B.CreateSelect(back, B.CreateSub(dst, bytes), B.CreateAdd(dst, bytes)));
     setVar(o->OutSrcAddress, B.CreateSelect(back, B.CreateSub(src, bytes), B.CreateAdd(src, bytes)));
     return true;

@@ -809,6 +809,100 @@ bool Lower::emitVectorOp(Ref node, IR::IROp_Header* op) {
     return true;
   }
 
+  // ---- SSE4.2 string compare: PCMPESTRI/PCMPESTRM (VPCMPESTRX) and PCMPISTRI/PCMPISTRM (VPCMPISTRX), also the VEX forms. The JIT
+  // calls FEX's fallback handler (Interpreter/Fallbacks/VectorFallbacks.h, StringCompareFallbacks.cpp); this is the same function
+  // inline, specialised on the immediate control byte. The value is what the handler returns: IntRes2 in bits 0..N-1 and SF ZF CF OF
+  // in bits 31..28 (the NZCV positions); the dispatcher derives ECX or XMM0 and the flags from it. Control: [1:0] element type (u8
+  // u16 s8 s16), [3:2] aggregation, [5:4] polarity, bit 8 (explicit form, set by the dispatcher for REX.W / VEX.W): RAX/RDX are
+  // 64-bit. LHS is the instruction's first operand (the set, the ranges, the needle), RHS the second (the string the result indexes).
+  case OP_VPCMPESTRX: case OP_VPCMPISTRX: {
+    const bool expl = op->Op == OP_VPCMPESTRX;
+    W wl, wr, wa {}, wd {};
+    unsigned ctl;
+    if (expl) { auto* o = op->C<IROp_VPCMPESTRX>(); wl = o->LHS; wr = o->RHS; wa = o->RAX; wd = o->RDX; ctl = o->Control; }
+    else { auto* o = op->C<IROp_VPCMPISTRX>(); wl = o->LHS; wr = o->RHS; ctl = o->Control; }
+    const bool sgn = ctl & 2;
+    const unsigned eb = ctl & 1 ? 2 : 1, N = 16 / eb, agg = ctl >> 2 & 3, pol = ctl >> 4 & 3;
+    const uint32_t full = (1u << N) - 1;
+    Type* VTy = VT(I(eb), N);
+    Type* MTy = VT(Type::getInt1Ty(C), N);
+    Value* a = B.CreateBitCast(A(wl), VTy);
+    Value* b = B.CreateBitCast(A(wr), VTy);
+    auto bits = [&](Value* m) { return B.CreateZExt(B.CreateBitCast(m, iN(N)), I32); }; // <N x i1> -> bit mask (i32)
+    auto laneConst = [&](auto f) { std::vector<Constant*> c; for (unsigned j = 0; j < N; ++j) c.push_back(ConstantInt::get(I(eb), f(j))); return ConstantVector::get(c); };
+    auto boolConst = [&](auto f) { std::vector<Constant*> c; for (unsigned j = 0; j < N; ++j) c.push_back(ConstantInt::get(Type::getInt1Ty(C), f(j) ? 1 : 0)); return ConstantVector::get(c); };
+    auto splatLane = [&](Value* v, unsigned i) { return B.CreateShuffleVector(v, SmallVector<int, 16>(N, (int)i)); };
+    auto splatLen = [&](Value* len) { return B.CreateVectorSplat(N, B.CreateTrunc(len, I(eb))); };
+    // The string lengths, 0..N (i32). Implicit: the index of the first zero element (N if none). Explicit: |EAX| / |EDX| (|RAX| / |RDX|
+    // with control bit 8, else the low 32 bits sign-extended), saturated to N.
+    auto implicitLen = [&](Value* v) -> Value* {
+      Value* z = B.CreateOr(bits(B.CreateICmpEQ(v, Constant::getNullValue(VTy))), c32(1u << N));
+      return B.CreateBinaryIntrinsic(Intrinsic::cttz, z, B.getTrue());
+    };
+    auto explicitLen = [&](Value* r) -> Value* {
+      Value* x = (ctl & 0x100) ? r : B.CreateSExt(B.CreateTrunc(r, I32), I64);
+      x = B.CreateBinaryIntrinsic(Intrinsic::abs, x, B.getFalse()); // abs(INT64_MIN) stays INT64_MIN, which is above N unsigned
+      return B.CreateTrunc(B.CreateBinaryIntrinsic(Intrinsic::umin, x, c64(N)), I32);
+    };
+    Value* lenA = expl ? explicitLen(A(wa)) : implicitLen(a);
+    Value* lenB = expl ? explicitLen(A(wd)) : implicitLen(b);
+    Value* vA = B.CreateSub(B.CreateShl(c32(1), lenA), c32(1)); // bits 0..lenA-1: the valid elements of LHS
+    Value* vB = B.CreateSub(B.CreateShl(c32(1), lenB), c32(1));
+    Value* res; // IntRes1
+    switch (agg) {
+    case 0: { // equal any: b[j] valid and equal to one of the valid a[i]
+      // The invalid elements of a become a[0] (the same set); with lenA = 0 nothing matches.
+      Value* a2 = B.CreateSelect(B.CreateICmpULT(laneConst([](unsigned j) { return j; }), splatLen(lenA)), a, splatLane(a, 0));
+      Value* acc = nullptr;
+      for (unsigned i = 0; i < N; ++i) { Value* eq = B.CreateICmpEQ(b, splatLane(a2, i)); acc = acc ? B.CreateOr(acc, eq) : eq; }
+      res = B.CreateSelect(B.CreateICmpEQ(lenA, c32(0)), c32(0), B.CreateAnd(bits(acc), vB));
+      break;
+    }
+    case 1: { // ranges: b[j] valid and a[2k] <= b[j] <= a[2k+1] for a pair with 2k+1 < lenA (the compares signed with control bit 1)
+      // The incomplete or invalid pairs become pair 0; with lenA < 2 there is no pair.
+      SmallVector<int, 16> p0; for (unsigned j = 0; j < N; ++j) p0.push_back(j & 1);
+      Value* a2 = B.CreateSelect(B.CreateICmpULT(laneConst([](unsigned j) { return j | 1; }), splatLen(lenA)), a, B.CreateShuffleVector(a, p0));
+      Value* acc = nullptr;
+      for (unsigned k = 0; k < N / 2; ++k) {
+        Value *lo = splatLane(a2, 2 * k), *hi = splatLane(a2, 2 * k + 1);
+        Value* in = B.CreateAnd(sgn ? B.CreateICmpSLE(lo, b) : B.CreateICmpULE(lo, b), sgn ? B.CreateICmpSLE(b, hi) : B.CreateICmpULE(b, hi));
+        acc = acc ? B.CreateOr(acc, in) : in;
+      }
+      res = B.CreateSelect(B.CreateICmpULT(lenA, c32(2)), c32(0), B.CreateAnd(bits(acc), vB));
+      break;
+    }
+    case 2: { // equal each: a[j] == b[j] where both are valid, true where neither is, false where only one is
+      Value* eq = bits(B.CreateICmpEQ(a, b));
+      res = B.CreateOr(B.CreateAnd(eq, B.CreateAnd(vA, vB)), B.CreateAnd(B.CreateNot(B.CreateOr(vA, vB)), c32(full)));
+      break;
+    }
+    default: { // equal ordered: the needle a[0..lenA-1] starts at b[j]. Lane j ANDs a[i] == b[i+j] over the valid a[i]; an invalid
+               // b[i+j] fails, a position past the register (i+j >= N) matches (a needle running off the end is a partial match).
+      Value* acc = nullptr;
+      for (unsigned i = 0; i < N; ++i) {
+        SmallVector<int, 16> sh; for (unsigned j = 0; j < N; ++j) sh.push_back(i + j < N ? (int)(i + j) : (int)N); // b[i+j], else 0
+        Value* bs = B.CreateShuffleVector(b, Constant::getNullValue(VTy), sh);
+        Value* t = B.CreateAnd(B.CreateICmpEQ(bs, splatLane(a, i)), B.CreateICmpULT(laneConst([&](unsigned j) { return i + j; }), splatLen(lenB)));
+        t = B.CreateOr(t, boolConst([&](unsigned j) { return i + j >= N; }));
+        t = B.CreateSelect(B.CreateICmpULT(c32(i), lenA), t, Constant::getAllOnesValue(MTy)); // a[i] invalid: true
+        acc = acc ? B.CreateAnd(acc, t) : t;
+      }
+      res = bits(acc); // lenA = 0: all N bits
+      break;
+    }
+    }
+    if (pol == 1) res = B.CreateXor(res, c32(full)); // negative
+    else if (pol == 3) res = B.CreateXor(res, vB);   // negative masked: the valid elements of b only
+    auto at = [&](Value* f, unsigned sh) { return B.CreateShl(B.CreateZExt(f, I32), sh); };
+    Value* sf = B.CreateICmpULT(lenA, c32(N));
+    Value* zf = B.CreateICmpULT(lenB, c32(N));
+    Value* cf = B.CreateICmpNE(res, c32(0));
+    Value* of = B.CreateTrunc(res, Type::getInt1Ty(C));
+    res = B.CreateOr(res, B.CreateOr(B.CreateOr(at(sf, 31), at(zf, 30)), B.CreateOr(at(cf, 29), at(of, 28))));
+    def(node, zx(res));
+    return true;
+  }
+
   // ---- x87 (X87ReducedPrecision=1: F64 ops, 80-bit values only in memory conversions). The JIT calls FEX's fallback handlers for
   // these (F80Fallbacks.h, InterpreterFallbacks.cpp); the calls go to the bbr_x87_* helpers (helpers/bbr_x87.c: the
   // same handlers over the same SoftFloat), linked into the generated .so. An 80-bit value is a V128 whose low 10 bytes are the

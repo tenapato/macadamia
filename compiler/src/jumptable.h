@@ -46,7 +46,7 @@ struct Ins {
   K kind = K::Other;
   uint8_t cc = 0;           // Jcc: x86 condition code (7 = A, 3 = AE ...)
   Op dst, src;
-  bool flagSafe = false;    // leaves the flags alone (mov, lea, movzx, push, pop, nop ...): may sit between a cmp and its jcc
+  bool flagSafe = false;    // leaves the flags alone (mov, lea, movzx, push, pop, nop, SSE/AVX except the flag-setting compares ...): may sit between a cmp and its jcc
   uint16_t clobber = 0xffff; // Clobber: the registers it writes (bit n: x86 register n); everything when the lifter does not know
 };
 
@@ -58,6 +58,7 @@ enum class Why : uint8_t {
   NoBound,        // table found, but no cmp/ja (or and mask) bounds the index
   BadTable,       // the entries do not point into the function
   MemTarget,      // jmp [mem]: absolute table or tail call through memory
+  OtherUnit,      // (lifter) another unit of the function resolved the table; this unit's copy of the jump lacks cases that are no unit entry
 };
 const char* whyName(Why w);
 

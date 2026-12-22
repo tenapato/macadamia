@@ -62,6 +62,7 @@ Lower::Lower(ModuleCtx& mc, const IR::IRListView& ir, LowerResult* r, uint64_t e
   regionOf.assign(IR.GetSSACount() + 2, 0);
   slotOf.assign(IR.GetSSACount() + 2, nullptr);
   granularUnit = um && um->granular;
+  if (um) tso = um->tso;
 }
 
 AllocaInst* Lower::newAlloca(Type* t, const char* name) {
@@ -678,7 +679,10 @@ bool Lower::emitOp(Ref node, IR::IROp_Header* op) {
   }
   if (emitScalarOp(node, op)) return true;
   if (emitMemOp(node, op)) return true;
-  if (emitAtomicOp(node, op)) return true;
+  if (emitAtomicOp(node, op)) {
+    if (m.O.lockDmb) tsoFence(true);
+    return true;
+  }
   if (emitVectorOp(node, op)) return true;
   return false;
 }

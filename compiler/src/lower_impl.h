@@ -78,6 +78,7 @@ struct Lower {
   // good in the region (IR block, between two splits) it was defined in. A use from another region reads the value from an alloca that the definition
   // stores to (made on first need): mem2reg turns it back into phis, undefined on the switch edges.
   bool granularUnit = false;
+  TsoLevel tso = TsoLevel::Off;          // memory ordering level of the unit (UnitMeta::tso)
   uint32_t curRegion = 0;
   std::vector<uint32_t> regionOf;        // node id -> region of its definition
   std::vector<llvm::AllocaInst*> slotOf; // node id -> the alloca holding a value that is used from another region
@@ -169,8 +170,14 @@ struct Lower {
   bool emitVectorOp(Ref node, IR::IROp_Header* op);  // lower_vector.cpp
   void trapUnsupported(Ref node, IR::IROp_Header* op);
   Value* memAddr(W addr, W off, IR::MemOffsetType t, uint8_t scale);
-  Value* loadVal(Value* addrI64, unsigned bytes, bool fpr);
-  void storeVal(Value* addrI64, Value* v, unsigned bytes, bool fpr);
+  // tsoOp: the access comes from a LoadMemTSO/StoreMemTSO op (an operand FEX orders under TSO); false: one FEX leaves alone (RSP-based, push/pop, x87, vector elements).
+  Value* loadVal(Value* addrI64, unsigned bytes, bool fpr, bool tsoOp = false);
+  void storeVal(Value* addrI64, Value* v, unsigned bytes, bool fpr, bool tsoOp = false);
+  enum class MemOrd { Plain, Mono, Ordered };
+  MemOrd memOrd(unsigned bytes, bool tsoOp) const;
+  Value* loadOrdered(Value* addrI64, unsigned bytes, MemOrd ord);            // iN (bytes 1, 2, 4, 8), <2 x i64> (16), iN (others)
+  void storeOrdered(Value* addrI64, Value* v, unsigned bytes, MemOrd ord);   // v: as loadOrdered returns
+  void tsoFence(bool full);                                                   // fence seq_cst (dmb ish) / fence acquire (dmb ishld)
   Value* ctxLoad(uint64_t off, unsigned bytes, bool fpr, Value* base = nullptr);
   void ctxStore(uint64_t off, Value* v, unsigned bytes, bool fpr, Value* base = nullptr);
   void setVar(W outNode, Value* v);                  // update an RMWHandle/Allocate node in place

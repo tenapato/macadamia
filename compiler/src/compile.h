@@ -36,6 +36,9 @@ struct CompileOptions {
   bool calleeSaved = true;        // see LowerOptions
   bool dirtyCheck = true;         // every unit tests bbr_dirty[its index] first (--no-dirty-check)
   bool resumeEntries = false;     // see LowerOptions
+  bool tsoAlignCheck = true;      // see LowerOptions (--tso-unaligned=check|trap)
+  bool lockDmb = false;           // see LowerOptions (--lock-dmb)
+  std::string tsoRangesSha;       // SHA-256 of the --tso-ranges file (the summary and libbbaot.json name it)
   // Granular entries (docs/RECOMP_ABI.md, "Granular entries"): units that can be entered at every instruction boundary. Jumps (default): the functions
   // with a table-like indirect jump whose cases are not known for sure; All: every function (a size and compile time experiment); Off.
   enum class Granular { Off, Jumps, All } granular = Granular::Jumps;
@@ -51,4 +54,5 @@ struct CompileOptions {
   mutable std::vector<std::string> workFiles; // out: the files this compile made next to the .so (objects, .stat files, the stub and helper objects): --clean-work deletes them
 };
 
+std::string bbrSha256OfFile(const std::string& path); // hex; "" when unreadable
 int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const CompileOptions& opt);
