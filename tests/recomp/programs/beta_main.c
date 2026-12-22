@@ -74,6 +74,28 @@ static void worker(u64 id) {
   slots[id] = h;
 }
 
+// Message passing with plain moves. x86 keeps the order of a thread's stores and of its loads, so a reader that sees the flag sees the data.
+// ARM64 does not: a build without memory ordering may count stale reads here.
+#define CELLS 64
+static struct { volatile u64 data; char pad0[120]; volatile u64 flag; char pad1[120]; } cells[CELLS] __attribute__((aligned(128)));
+static volatile u64 readerAt; static u64 stale;
+static void messages(u64 id) {
+  enum { ROUNDS = 400000 };
+  if (id == 0) {
+    for (u64 i = 1; i <= ROUNDS; ++i) {
+      while (i > readerAt + CELLS / 2) __builtin_ia32_pause();
+      cells[i * 7 % CELLS].data = i; cells[i * 7 % CELLS].flag = i;
+    }
+  } else {
+    u64 bad = 0;
+    for (u64 i = 1; i <= ROUNDS; ++i) {
+      while (cells[i * 7 % CELLS].flag < i) {}
+      bad += cells[i * 7 % CELLS].data != i; readerAt = i;
+    }
+    stale = bad;
+  }
+}
+
 EXPORT void _start(void) {
   static const char words[] = "macadamia: a tough nut to crack";
   host_report("module_call", kit_hash(words, sizeof words)); host_report("module_callback", calls_kit(1234567));
@@ -82,4 +104,5 @@ EXPORT void _start(void) {
   host_report("host_callback", host_callback(calls_kit, 7)); host_report("setjmp", jumps()); host_report("fibers", fibers()); host_report("virtuals", virtuals());
   host_threads(worker, 4);
   host_report("threads_counter", counter); host_report("threads_guarded", guarded); host_report_mem("threads_slots", slots, sizeof slots);
+  host_threads(messages, 2); host_report("order_stale_reads", stale);
 }

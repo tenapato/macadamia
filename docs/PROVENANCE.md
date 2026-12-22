@@ -1,0 +1,28 @@
+# Where the code comes from
+
+| Path | Source | Commit | Licence |
+|---|---|---|---|
+| `compiler/` | [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89 and contributors, imported with its history | `6ebb33b` | GPL-3.0-or-later with section 7 terms ([ADDITIONAL_TERMS.md](../compiler/ADDITIONAL_TERMS.md)); third-party parts in [NOTICES](../compiler/NOTICES) |
+| `compiler/src` (five fixes) | [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY, `patches/rebuild-tool/0001`–`0005` | `0b962d1` | GPL-3.0-or-later |
+| `tests/recomp/` | Written for Macadamia. `GuestState` in `host/host.cpp` follows the layout in `compiler/docs/RECOMP_ABI.md` | – | GPL-3.0-or-later |
+
+FEX is not in this repository: `compiler/fetch-fex.sh` downloads FEX 2609.1 (MIT) when the compiler is built. FEX does not accept
+AI-written contributions, so do not send changes made here to FEX.
+
+## What Macadamia changed in `compiler/`
+
+This is a modified version of the Rebuild Tool, not an official release of it. `macadamia-recomp --version` says so and names the original.
+
+- Removed: PKG import, Bloodborne's game checks, the window, patch catalogs, Windows and Linux packaging.
+- Module names come from `link.json`. They are never guessed. An image may have no modules.
+- The lift base is chosen so that no constant in the program looks like an address of the image.
+- x86 memory ordering is on by default (`--tso=full`). It was off.
+- `--llvm-bin` links without an Android NDK, for tests only. `--runtime-soname` names the runtime library.
+
+Not adapted yet: `arm64/` (building the compiler for the phone) and the documents in `compiler/docs/` and `compiler/README.md`, which still
+describe the original tool.
+
+## Taking fixes from upstream
+
+`git fetch upstream-recompiler && git subtree merge --prefix=compiler upstream-recompiler/main`, where `upstream-recompiler` is a remote for the
+Rebuild Tool. Then run `tests/recomp/run.py` and update the commit above.

@@ -141,6 +141,16 @@ NOINLINE static u64 strings(void) {   // rep string instructions, in both direct
   u64 h = 10; for (int i = 0; i < 4000; i += 7) { u64 v; __builtin_memcpy(&v, copy + i, 8); h = mix(h, v); }
   return h;
 }
+__attribute__((target("sse4.2"))) NOINLINE static u64 sse42(void) {   // string compares and crc32
+  u64 h = 14;
+  for (int i = 0; i < 300; ++i) {
+    __m128i a = _mm_and_si128(_mm_set_epi64x(next(), next()), _mm_set1_epi8(7)), b = _mm_and_si128(_mm_set_epi64x(next(), next()), _mm_set1_epi8(7));
+    h = mix(h, _mm_cmpistri(a, b, 0x00)); h = mix(h, _mm_cmpistri(a, b, 0x0c)); h = mix(h, _mm_cmpistrc(a, b, 0x18)); h = mix(h, _mm_cmpistrz(a, b, 0x08));
+    h = mix(h, _mm_cmpestri(a, i & 15, b, 16 - (i & 7), 0x44)); h = mix(h, _mm_cvtsi128_si64(_mm_cmpistrm(a, b, 0x40)));
+    h = mix(h, _mm_crc32_u64(h, next())); h = mix(h, _mm_crc32_u8((u32)h, (uint8_t)i));
+  }
+  return h;
+}
 // 0x3a7700000002 is a plain number that looks like an address of this image at the recompiler's first lift base.
 NOINLINE static u64 lookalike(u64 x) { return (x ^ 0x3a7700000002ull) + 0x3a7700000100ull; }
 NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h) { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h; }
@@ -148,7 +158,7 @@ NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h)
 EXPORT void _start(void) {
   host_report("integers", integers()); host_report("carry", carry()); host_report("switches", switches(5000)); host_report("indirect", indirect());
   host_report("ackermann", ackermann(2, 300)); host_report("vectors", vectors()); host_report("packed", packed()); host_report("corners", corners());
-  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); host_report("lookalike", lookalike(OPAQUE(77ull)));
+  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); host_report("sse42", sse42()); host_report("lookalike", lookalike(OPAQUE(77ull)));
   host_report("stack_args", sum7(next(), next(), next(), next(), next(), next(), next(), next()));
   host_report("host_int", host_mix(1, next(), 3, next(), 5, next())); host_report("host_float", bits(host_scale(OPAQUE(1.1), 3.7)));
   host_report_mem("mem_floats", fb, sizeof fb); host_report_mem("mem_copy", copy, sizeof copy);

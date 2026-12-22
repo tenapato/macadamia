@@ -125,9 +125,9 @@ so it may hoist, forward, reorder or drop them. The level says how guest memory 
 
 | level | operands that are not RSP-based, 1/2/4/8 bytes | RSP-based operands, push/pop, x87 and vector element accesses | 16-byte vectors | `rep movs/stos` |
 |---|---|---|---|---|
-| `off` (default) | plain `ldr`/`str` | plain | plain | plain |
+| `off` | plain `ldr`/`str` | plain | plain | plain |
 | `mono` | monotonic atomics: still `ldr`/`str`, kept and kept in order by the compiler | plain | plain | plain |
-| `full` | acquire / release: `ldapr` / `stlr` | plain | plain | `dmb ish` before and after |
+| `full` (default) | acquire / release: `ldapr` / `stlr` | plain | plain | `dmb ish` before and after |
 | `paranoid` | as `full` | as `full` | two ordered 8-byte halves | as `full` |
 
 - A function above `off` is lifted with FEX's forced TSO ops (`LoadMemTSO`/`StoreMemTSO` for every operand that is not RSP-based, which is FEX's

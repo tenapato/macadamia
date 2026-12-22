@@ -2,7 +2,7 @@
 
 A tough nut to crack: PS4 games, recompiled to run natively on Android handhelds.
 
-> **Status: planning.** There is nothing to install or run yet.
+> **Status: early development.** The recompiler translates small test programs. No game runs yet, and there is no app to install.
 
 Macadamia aims to be a general, open-source PS4 recompiler. One Android app will take your own game dump, translate its x86-64 code to ARM64 on the device, and run it with Vulkan graphics. Each game gets a profile; the core stays free of game-specific code.
 
@@ -10,15 +10,31 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 - **First game:** Shadow of the Colossus
 - **Plan:** [docs/PLAN.md](docs/PLAN.md)
 
+## Build and test the recompiler
+
+On an Apple Silicon Mac with the Xcode command line tools and Homebrew:
+
+```sh
+brew install cmake ninja llvm lld
+cmake -S compiler -B build/compiler -G Ninja \
+  -DBB_RECOMP_CC=$(brew --prefix llvm)/bin/clang -DBB_RECOMP_CXX=$(brew --prefix llvm)/bin/clang++ \
+  -DBB_RECOMP_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm
+cmake --build build/compiler
+tests/recomp/run.py
+```
+
+The tests build small PS4-style programs, recompile them, and compare the ARM64 result with the original x86-64 code running under Rosetta. Without Rosetta, `--no-reference` only compares the recompiled builds with each other.
+
 ## No game files
 
 This repo never contains games, firmware, keys, recompiled game code, or shader caches made from a game. You need your own dump of a game you own.
 
 ## Credits
 
-The plan is to build on these projects. None of their code is in this repo yet; each import will be recorded with its source, commit and licence.
+The recompiler in `compiler/` is a modified version of the [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89, with fixes from [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY. [docs/PROVENANCE.md](docs/PROVENANCE.md) lists sources, commits and changes.
 
-- [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89
+The plan is to also build on:
+
 - [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem
 - [shadPS4](https://github.com/shadps4-emu/shadPS4), [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org) and [Mesa Turnip](https://gitlab.freedesktop.org/mesa/mesa)
 

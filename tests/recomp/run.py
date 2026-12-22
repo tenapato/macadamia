@@ -61,7 +61,7 @@ def host(arch):
 
 
 def compile_c(name):
-    run([LLVM / 'clang', *CFLAGS, '-mavx', '-c', HERE / 'programs' / name, '-o', W / (name + '.o')])
+    run([LLVM / 'clang', *CFLAGS, '-c', HERE / 'programs' / name, '-o', W / (name + '.o')])
 
 
 def link(out, *objects, shared=False, extra=()):
@@ -95,7 +95,7 @@ REFERENCE = {}
 
 def reference(program):
     if args.no_reference:
-        got, done = values(run([W / 'host-arm64', W / program / 'image.bin', recompile(program, 'plain', '--resume-entries')]))
+        got, done = values(run([W / 'host-arm64', W / program / 'image.bin', recompile(program, 'plain', '--resume-entries', '--tso=paranoid')]))
     else:
         got, done = values(run([W / 'host-x86_64', W / program / 'image.bin'], timeout=30))
     if not done or not got:
@@ -104,7 +104,7 @@ def reference(program):
 
 
 def compare(program, lib):
-    r = run([W / 'host-arm64', W / program / 'image.bin', lib], ok=False, timeout=60)
+    r = run([W / 'host-arm64', W / program / 'image.bin', lib], ok=False, timeout=20)
     got, done = values(r)
     want = REFERENCE[program]
     bad = [f'{k}: x86-64 {v}, recompiled {got.get(k, "missing")}' for k, v in want.items() if got.get(k) != v]
@@ -113,15 +113,20 @@ def compare(program, lib):
     return bad, len(want)
 
 
-def check_program(program, tag, *options, elf=False):
+def check_program(program, tag, *options, elf=False, unordered=False):
     lib = recompile(program, tag, *options, elf=elf)
     bad, n = compare(program, lib)
+    note = ''
+    if unordered:  # a build without memory ordering may read stale data: reported, not a failure
+        stale = [b for b in bad if b.startswith('order_stale_reads')]
+        bad = [b for b in bad if b not in stale]
+        note = ', out of order as expected: ' + stale[0].split('recompiled ')[1].lstrip('0') + ' (hex) stale reads' if stale else ', no reordering seen'
     if bad:
         raise Failed('\n'.join(bad))
     traps = re.search(r'units with bbr_trap \(unsupported ops\): (\d+)', (lib.parent / 'stats.txt').read_text())
     if not traps or int(traps[1]):
         raise Failed('some code was not translated, see ' + str(lib.parent / 'stats.txt'))
-    return f'{n} values equal'
+    return f'{n} values checked{note}'
 
 
 def check_bases():
@@ -162,6 +167,15 @@ def check_names():
     return 'refused with a clear message'
 
 
+def check_core():
+    """The core names no game: titles belong in profiles."""
+    core = [p for d in ('src', 'helpers') for p in (ROOT / 'compiler' / d).rglob('*') if p.is_file()]
+    hits = [f'{p.relative_to(ROOT)}: {m[0]}' for p in core for m in re.finditer(r'CUSA\d{5}|"(?:libSceFios2|libc)\.prx"', p.read_text(errors='replace'))]
+    if hits:
+        raise Failed('game-specific names in the core: ' + ', '.join(hits))
+    return f'{len(core)} files clean'
+
+
 def main():
     W.mkdir(parents=True, exist_ok=True)
     TOOLS.mkdir(exist_ok=True)
@@ -182,14 +196,16 @@ def main():
         ('alpha: plain ELF', check_program, 'alpha', 'elf', dict(elf=True)),
         ('alpha: image without modules', check_program, 'alpha', 'boot', {}),
         ('alpha: -O2', check_program, 'alpha', 'o2', '-O2', {}),
-        ('alpha: x86 memory ordering', check_program, 'alpha', 'tso', '--tso', {}),
+        ('alpha: no memory ordering', check_program, 'alpha', 'tso', '--tso=off', {}),
         ('beta: two modules', check_program, 'beta', 'o1', '--resume-entries', {}),
         ('beta: -O2', check_program, 'beta', 'o2', '--resume-entries', '-O2', {}),
-        ('beta: x86 memory ordering', check_program, 'beta', 'tso', '--resume-entries', '--tso', {}),
+        ('beta: compiler ordering only', check_program, 'beta', 'mono', '--resume-entries', '--tso=mono', dict(unordered=True)),
+        ('beta: strictest ordering', check_program, 'beta', 'tso3', '--resume-entries', '--tso=paranoid', {}),
         ('independent of the lift base', check_bases, {}),
         ('same input, same library', check_repeat, {}),
         ('numbers that look like addresses', check_lookalike, {}),
         ('module names are required', check_names, {}),
+        ('no game in the core', check_core, {}),
     ]
 
     def one(test):

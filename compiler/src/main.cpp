@@ -52,7 +52,7 @@ static void usage() {
         "  --host <profile>     target features: armv8.2 | armv8.4 (default) | armv9; armv9 (the AYN Thor), or any profile with +rcpc-immo appended\n"
         "                       (armv8.4+rcpc-immo), lets ordered accesses use ldapur/stlur. Never for the Galaxy S10: they are undefined there\n"
         "  --no-multiblock      one basic block per unit (FEX default is multiblock; the game ships Multiblock=1)\n"
-        "  --tso=<level>        x86 memory ordering on the ARM target, off | mono | full | paranoid (default off; --tso alone is full):\n"
+        "  --tso=<level>        x86 memory ordering on the ARM target, off | mono | full | paranoid (default full; off may hang a program that waits in a loop):\n"
         "                       mono: guest loads/stores are monotonic atomics (still ldr/str; the compiler may not hoist, forward or drop them);\n"
         "                       full: acquire loads and release stores (ldapr/stlr) except RSP-based operands, push and pop, a barrier around rep movs/stos;\n"
         "                       paranoid: full plus the stack, x87 and vector accesses (an oracle build, slow)\n"
@@ -182,6 +182,7 @@ static int recompRun(int argc, char** argv) {
   uint64_t base = kDefaultLiftBase;  // see elf_image.h
   bool scanOnly = false, nice = true, dump = false, noSecondary = false, noDiscovery = false;
   CensusOptions co;
+  co.lift.tso = TsoLevel::Full;  // x86 ordering unless a level is chosen (tests/recomp: `off` deadlocks and `mono` reads stale data in program beta)
   static TsoRanges tsoRanges;
   std::string tsoRangesFile;
   bool rcpcImmo = false, tsoAlignCheck = true, lockDmb = false;
@@ -299,20 +300,6 @@ static int recompRun(int argc, char** argv) {
 #ifdef BB_RECOMP_LLVM
   cc.target.rcpcImmo = rcpcImmo; cc.tsoAlignCheck = tsoAlignCheck; cc.lockDmb = lockDmb;
   if (!tsoRangesFile.empty()) cc.tsoRangesSha = bbrSha256OfFile(tsoRangesFile);
-#ifdef BB_RECOMP_PLAYER
-  {
-    // libbbaot.json names the ordering of a build that is not Off everywhere (an Off build's json is what it always was).
-    std::string x;
-    if (!co.lift.tsoAllOff() || lockDmb) {
-      x = "  \"tso\": " + jsonStr(tsoLevelName(co.lift.tso)) + ",\n";
-      if (!tsoRangesFile.empty()) x += "  \"tso_ranges_sha256\": " + jsonStr(cc.tsoRangesSha) + ",\n";
-      x += std::string("  \"tso_unaligned\": ") + jsonStr(tsoAlignCheck ? "check" : "trap") + ",\n";
-      if (lockDmb) x += "  \"lock_dmb\": true,\n";
-      x += "  \"target_features\": " + jsonStr(targetFeatures(cc.target)) + ",\n";
-    }
-    setAotJsonExtra(x);
-  }
-#endif
 #else
   (void)rcpcImmo; (void)tsoAlignCheck; (void)lockDmb;
 #endif
