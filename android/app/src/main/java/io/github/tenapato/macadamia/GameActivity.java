@@ -37,6 +37,8 @@ public class GameActivity extends SDLActivity {
             for (Map.Entry<String, String> e : settings.gameEnvironment(this).entrySet()) {
                 Os.setenv(e.getKey(), e.getValue(), true);
             }
+            String prepared = getIntent().getStringExtra("prepared");
+            if (prepared != null) Os.setenv("SOTC_PREPARED_DIR", prepared, true);
             Log.i(TAG, "game environment: " + settings.gameEnvironment(this));
         } catch (Exception e) {
             Log.e(TAG, "cannot set the native environment", e);
@@ -73,9 +75,9 @@ public class GameActivity extends SDLActivity {
             args.add(ext.getAbsolutePath());
         }
 
-        // Games are not supported yet: only the checks run, and no game folder is looked for.
-        args.add("--checks");
-        args.add(Checks.dir(this).getAbsolutePath());
+        String game = getIntent().getStringExtra("game");
+        args.add(game != null ? "--app0" : "--checks");
+        args.add(game != null ? game : Checks.dir(this).getAbsolutePath());
 
         DriverInstaller.Driver driver = null;
         try {

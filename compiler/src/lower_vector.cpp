@@ -302,6 +302,23 @@ bool Lower::emitVectorOp(Ref node, IR::IROp_Header* op) {
     return ret(B.CreateOr(B.CreateAnd(m, t), B.CreateAnd(B.CreateNot(m), f)));
   }
 
+  // vmaskmovps/pd, vpmaskmovd/q, maskmovdqu: the sign bit of each mask element chooses it. An element that is not chosen must not be touched (it may be on
+  // a page that is not there), and LLVM's masked operations promise that: without SVE they become one conditional access per element.
+  case OP_VLOADVECTORMASKED: { const unsigned size = isz, n = size / e;
+    auto* o = op->C<IROp_VLoadVectorMasked>();
+    Value* m = lanesI(A(o->Mask), size, e);
+    Value* p = B.CreateIntToPtr(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), PointerType::getUnqual(B.getContext()));
+    auto* t = FixedVectorType::get(B.getIntNTy(e * 8), n);
+    return ret(B.CreateMaskedLoad(t, p, Align(1), B.CreateICmpSLT(m, Constant::getNullValue(m->getType())), Constant::getNullValue(t)));
+  }
+  case OP_VSTOREVECTORMASKED: { const unsigned size = isz, n = size / e; (void)n;
+    auto* o = op->C<IROp_VStoreVectorMasked>();
+    Value *m = lanesI(A(o->Mask), size, e), *d = lanesI(A(o->Data), size, e);
+    Value* p = B.CreateIntToPtr(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), PointerType::getUnqual(B.getContext()));
+    B.CreateMaskedStore(d, p, Align(1), B.CreateICmpSLT(m, Constant::getNullValue(m->getType())));
+    return true;
+  }
+
   // ---- shifts
   case OP_VSHLI: case OP_VUSHRI: case OP_VSSHRI: { const unsigned size = 16, n = size / e;
     const unsigned bs = op->Op == OP_VSHLI ? op->C<IROp_VShlI>()->BitShift : op->Op == OP_VUSHRI ? op->C<IROp_VUShrI>()->BitShift : op->C<IROp_VSShrI>()->BitShift;

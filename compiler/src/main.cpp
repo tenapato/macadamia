@@ -321,14 +321,14 @@ static int recompRun(int argc, char** argv) {
   {
     // The default base is tried first; when its address range cannot be mapped (a different kernel layout), the fallbacks (see elf_image.h). A base given with --base is the only one.
     std::vector<uint64_t> bases {base};
-    if (!baseSet) for (uint64_t b : kFallbackLiftBases) bases.push_back(b);
+    if (!baseSet) bases = liftBaseCandidates();
     if (!baseSet) {
       // No plain constant of this program may look like an image address: take the first base its code has none for (elf_image.h).
       std::string e;
       const std::vector<uint64_t> safe = safeLiftBases(bootFile.empty() ? elf : bootFile, bases, e);
       if (!e.empty()) { bbrError("%s", e.c_str()); return 1; }
-      if (safe.empty()) { bbrError("every default lift base has constants of this program in its window: choose one with --base"); return 1; }
-      if (safe[0] != bases[0]) printf("lift base %#" PRIx64 " skipped: the program has a constant in its window\n", bases[0]);
+      if (safe.empty()) { bbrError("every lift base has constants of this program in its window: choose one with --base"); return 1; }
+      if (safe[0] != bases[0]) printf("lift base %#" PRIx64 " skipped: the program has a constant in its window; using %#" PRIx64 "\n", bases[0], safe[0]);
       bases = safe;
     }
     for (size_t bi = 0; bi < bases.size(); ++bi) {

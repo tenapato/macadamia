@@ -28,8 +28,19 @@ constexpr uint64_t kDefaultLiftBase = 0x2b00000000ull;
 constexpr uint64_t kFallbackLiftBases[] = {0x3d00000000ull, 0x4700000000ull};
 #endif
 
+// Every base worth trying, the usual ones first.
+inline std::vector<uint64_t> liftBaseCandidates() {
+  std::vector<uint64_t> v {kDefaultLiftBase};
+  for (uint64_t b : kFallbackLiftBases) v.push_back(b);
+#ifndef __APPLE__
+  for (uint64_t hi = 0x7e; hi >= 0x10; --hi) v.push_back(hi << 32);
+#endif
+  return v;
+}
+
 // The bases of `candidates` whose window [base, base + image size) holds no 64-bit value that the executable segments of the program contain at any byte
-// offset, in order: with such a base no immediate of the program is taken for an image address. `path` is an ELF file or a BBPROBE5 boot image.
+// offset, in order: with such a base no immediate of the program is taken for an image address. When there is none, the bases that no movabs instruction
+// hits. `path` is an ELF file or a BBPROBE5 boot image.
 std::vector<uint64_t> safeLiftBases(const std::string& path, const std::vector<uint64_t>& candidates, std::string& err);
 
 struct ElfSegment {

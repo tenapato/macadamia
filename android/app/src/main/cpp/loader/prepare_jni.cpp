@@ -13,7 +13,7 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 extern "C" JNIEXPORT jint JNICALL
-Java_io_github_ajncsystem_sotc_LauncherActivity_prepareGame(JNIEnv* env, jclass clazz,
+Java_io_github_tenapato_macadamia_Games_prepare(JNIEnv* env, jclass clazz,
                                                             jstring game_dir, jstring output_dir,
                                                             jobjectArray sys_modules, jobject error_sb) {
     const char* game_dir_c = env->GetStringUTFChars(game_dir, nullptr);

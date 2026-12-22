@@ -172,6 +172,21 @@ __attribute__((target("sse4.2"))) NOINLINE static void sse42(void) {   // string
   host_report("cmpistri_any", h[0]); host_report("cmpistri_ordered", h[1]); host_report("cmpistrc_each", h[2]); host_report("cmpistrz_each", h[3]);
   host_report("cmpestri_ranges", h[4]); host_report("cmpistrm_mask", h[5]); host_report("crc32_u64", h[6]); host_report("crc32_u8", h[7]);
 }
+NOINLINE static void masked(void) {   // accesses to chosen elements only
+  static u32 from[16] __attribute__((aligned(32))), to[16] __attribute__((aligned(32))); static uint8_t bytes[32] __attribute__((aligned(16))); u64 h = 15, g = 16;
+  for (int i = 0; i < 16; ++i) { from[i] = (u32)next(); to[i] = (u32)i; }
+  for (int i = 0; i < 64; ++i) {
+    const __m256i m = _mm256_set_epi64x((int64_t)next(), (int64_t)next(), (int64_t)next(), (int64_t)next()); const __m128i n = _mm_set_epi64x((int64_t)next(), (int64_t)next());
+    const int at = i & 7; u32 got[8];
+    _mm256_storeu_ps((float*)got, _mm256_maskload_ps((const float*)(from + at), m)); for (int k = 0; k < 8; ++k) h = mix(h, got[k]);
+    _mm256_storeu_pd((double*)got, _mm256_maskload_pd((const double*)(const void*)(from + at), m)); for (int k = 0; k < 8; ++k) h = mix(h, got[k]);
+    __m256 wide = _mm256_castps128_ps256(_mm_maskload_ps((const float*)(from + at), n)); __asm__("" : "+x"(wide)); _mm256_storeu_ps((float*)got, wide); for (int k = 0; k < 4; ++k) h = mix(h, got[k]);
+    _mm256_maskstore_ps((float*)(to + at), m, _mm256_loadu_ps((const float*)(from + 7 - at))); for (int k = 0; k < 16; ++k) g = mix(g, to[k]);
+    _mm_maskstore_pd((double*)(void*)(to + at), n, _mm_loadu_pd((const double*)(const void*)(from + at))); for (int k = 0; k < 16; ++k) g = mix(g, to[k]);
+    _mm_maskmoveu_si128(_mm_xor_si128(n, _mm_set1_epi8(0x55)), n, (char*)bytes + (i & 15)); for (int k = 0; k < 32; k += 8) { u64 v; __builtin_memcpy(&v, bytes + k, 8); g = mix(g, v); }
+  }
+  host_report("masked_loads", h); host_report("masked_stores", g);
+}
 // 0x3a7700000002 is a plain number that looks like an address of this image at the recompiler's first lift base.
 NOINLINE static u64 lookalike(u64 x) { return (x ^ 0x3a7700000002ull) + 0x3a7700000100ull; }
 NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h) { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h; }
@@ -179,7 +194,7 @@ NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h)
 EXPORT void _start(void) {
   host_report("integers", integers()); host_report("carry", carry()); host_report("switches", switches(5000)); host_report("indirect", indirect());
   host_report("ackermann", ackermann(2, 300)); host_report("vectors", vectors()); host_report("packed", packed()); corners(); rounding();
-  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); sse42(); host_report("lookalike", lookalike(OPAQUE(77ull)));
+  host_report("x87", x87()); host_report("atomics", atomics()); host_report("strings", strings()); sse42(); masked(); host_report("lookalike", lookalike(OPAQUE(77ull)));
   host_report("stack_args", sum7(next(), next(), next(), next(), next(), next(), next(), next()));
   host_report("host_int", host_mix(1, next(), 3, next(), 5, next())); host_report("host_float", bits(host_scale(OPAQUE(1.1), 3.7)));
   host_report_mem("mem_floats", fb, sizeof fb); host_report_mem("mem_copy", copy, sizeof copy);

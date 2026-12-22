@@ -22,6 +22,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -38,6 +39,7 @@ public class HomeActivity extends Activity {
     private TextView driver;
     private Button run;
     private boolean running;
+    private LinearLayout gameCard;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -47,7 +49,10 @@ public class HomeActivity extends Activity {
         LinearLayout page = column();
         page.setPadding(dp(32), dp(24), dp(32), dp(32));
         page.addView(text("Macadamia", 30, TEXT, true));
-        page.addView(text("Version " + version() + ". Early development: this version does not run games yet.", 15, DIM, false));
+        page.addView(text("Version " + version() + ". Early development.", 15, DIM, false));
+
+        gameCard = card(page, "Game");
+        showGame();
 
         LinearLayout checks = card(page, "Checks");
         checks.addView(text("Tests the recompiler, the processor and the graphics of this device. No game is needed. The screen changes colour for a few seconds.", 15, DIM, false));
@@ -87,6 +92,46 @@ public class HomeActivity extends Activity {
         run.requestFocus();
         if (state != null && state.getBoolean("results")) showNative();
         if (state == null && getIntent().getBooleanExtra("checks", false)) runChecks();   // android/check.sh
+    }
+
+    // ---- the game ---------------------------------------------------------------------------------
+
+    private void showGame() {
+        while (gameCard.getChildCount() > 1) gameCard.removeViewAt(1);
+        File game = Games.find(this);
+        if (game == null) {
+            gameCard.addView(text("No game found. Put the folder of your own unpacked dump (with eboot.bin) here:\n"
+                    + new File(getExternalFilesDir(null), "game/" + GameLocator.SERIALS[0]), 15, DIM, false));
+            return;
+        }
+        gameCard.addView(text("Shadow of the Colossus, " + GameLocator.titleId(game) + ". Experimental: it may not start.", 15, DIM, false));
+        Button play = button("Play", v -> play(game, (Button) v));
+        gameCard.addView(play);
+        if (getIntent().getBooleanExtra("play", false)) {   // adb shell am start ... --ez play true
+            getIntent().removeExtra("play");
+            play(game, play);
+        }
+    }
+
+    private void play(File game, Button button) {
+        button.setEnabled(false);
+        button.setText("Preparing…");
+        new Thread(() -> {
+            String error = null;
+            try {
+                if (!Games.prepared(this, game)) Games.prepare(this, game);
+            } catch (IOException e) {
+                error = e.getMessage();
+            }
+            final String message = error;
+            runOnUiThread(() -> {
+                button.setEnabled(true);
+                button.setText("Play");
+                if (message != null) showText("The game could not be prepared", message);
+                else startActivity(new Intent(this, GameActivity.class).putExtra("game", game.getPath())
+                        .putExtra("prepared", Games.preparedDir(this, game).getPath()));
+            });
+        }, "prepare").start();
     }
 
     // ---- checks -----------------------------------------------------------------------------------

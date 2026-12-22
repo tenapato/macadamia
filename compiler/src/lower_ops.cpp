@@ -118,8 +118,8 @@ Lower::Vec Lower::vecKind(const IR::IROp_Header* op) const {
   switch (op->Op) {
   case OP_LOADMEMTSO: return op->C<IROp_LoadMemTSO>()->Class != RegClass::FPR ? Vec::OrdLoad : size == 16 ? Vec::Load : Vec::None;
   case OP_STOREMEMTSO: return op->C<IROp_StoreMemTSO>()->Class == RegClass::FPR && size == 16 ? Vec::Store : Vec::OrdStore;
-  case OP_VLOADVECTORELEMENT: case OP_VBROADCASTFROMMEM: return Vec::Load;
-  case OP_VSTOREVECTORELEMENT: return Vec::Store;
+  case OP_VLOADVECTORELEMENT: case OP_VBROADCASTFROMMEM: case OP_VLOADVECTORMASKED: return Vec::Load;
+  case OP_VSTOREVECTORELEMENT: case OP_VSTOREVECTORMASKED: return Vec::Store;
   case OP_MEMCPY: case OP_MEMSET: return Vec::Fence;   // (between two full barriers of their own)
   case OP_FENCE: return op->C<IROp_Fence>()->Fence == FenceType::Load ? Vec::FenceLoad : op->C<IROp_Fence>()->Fence == FenceType::Inst ? Vec::None : Vec::Fence;
   case OP_EXITFUNCTION: case OP_BREAK: return Vec::Exit;

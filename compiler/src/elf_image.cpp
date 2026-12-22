@@ -151,16 +151,22 @@ std::vector<uint64_t> safeLiftBases(const std::string& path, const std::vector<u
       if (ph.flags & 1) code.push_back({ph.offset, ph.filesz});
     }
   }
-  std::vector<uint8_t> hit(candidates.size(), 0);
+  std::vector<uint8_t> hit(candidates.size(), 0);   // 1: some bytes look like an address, 2: the immediate of a movabs does
   for (auto& r : code) {
     if (r.offset > f.size() || r.size > f.size() - r.offset) { err = "segment outside the file"; return {}; }
     for (uint64_t i = 0; i + 8 <= r.size; ++i) {
       uint64_t v; memcpy(&v, f.data() + r.offset + i, 8);
-      for (size_t c = 0; c < candidates.size(); ++c) if (v - candidates[c] < top) hit[c] = 1;
+      if (v >> 48) continue;   // no candidate is that high
+      const uint8_t* b = f.data() + r.offset + i;
+      const bool movabs = i >= 2 && (b[-2] & 0xf8) == 0x48 && (b[-1] & 0xf8) == 0xb8;   // REX.W B8+r imm64
+      for (size_t c = 0; c < candidates.size(); ++c) if (v - candidates[c] < top) hit[c] |= movabs ? 2 : 1;
     }
   }
   std::vector<uint64_t> out;
   for (size_t c = 0; c < candidates.size(); ++c) if (!hit[c]) out.push_back(candidates[c]);
+  // A real game has millions of byte offsets, and below 0x8000000000 every window has bytes that look like an address: ends and starts of
+  // instructions. Only movabs has a 64-bit immediate, so then a base that no movabs hits will do.
+  if (out.empty()) for (size_t c = 0; c < candidates.size(); ++c) if (!(hit[c] & 2)) out.push_back(candidates[c]);
   return out;
 }
 
