@@ -106,11 +106,23 @@ public class HomeActivity extends Activity {
         }
         gameCard.addView(text("Shadow of the Colossus, " + GameLocator.titleId(game) + ". Experimental: it may not start.", 15, DIM, false));
         Button play = button("Play", v -> play(game, (Button) v));
-        gameCard.addView(play);
+        LinearLayout row = new LinearLayout(this);
+        row.addView(play);
+        Button shadows = button("", v -> {
+            settings.put("fx_shadows", !settings.bool("fx_shadows"));
+            ((Button) v).setText(shadowsLabel());
+        });
+        shadows.setText(shadowsLabel());
+        row.addView(shadows);
+        gameCard.addView(row);
         if (getIntent().getBooleanExtra("play", false)) {   // adb shell am start ... --ez play true
             getIntent().removeExtra("play");
             play(game, play);
         }
+    }
+
+    private String shadowsLabel() {
+        return settings.bool("fx_shadows") ? "Sun shadows: on" : "Sun shadows: off (faster)";
     }
 
     private void play(File game, Button button) {

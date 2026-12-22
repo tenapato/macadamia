@@ -14,7 +14,19 @@ The app exists (`android/`): it builds on a Mac from SotC-Android's runtime and 
 | Import of game memory (`VK_EXT_external_memory_host`) | No | No |
 | Video memory it reports | 14.8 GB | **3.5 GB** |
 
-Starting is not the same as drawing a game correctly: that is G0.
+**The game (2026-12-22, version 0.3.0).** C1 is done: all 59,721 functions of SotC EU 1.00 translate (4.0 million instructions, no unsupported one); the whole game compiles in 1 minute on the Mac and 5 on the Thor, and two lift bases give the same library byte for byte. With the JIT the game starts, plays its intro and reaches gameplay in front of the Shrine, with our own Turnip build (`android/build-turnip.sh`), whose barycentrics work on the Adreno 740.
+
+Frame rate there, camera still, 16 GB Thor (`tools/bench-game.sh`, last 8-10 s of a run, one run each):
+
+| | FPS |
+|---|---|
+| TurnipZ 0.5.0, 1280x720 (geometry shader for barycentrics) | 10-11 |
+| Our Turnip, 1280x720 | 14.0 |
+| Our Turnip, 960x540 (the default) | 15.9, 16.7 |
+| Our Turnip, 640x360 | 17.8 |
+| Our Turnip, 960x540, sun shadows, bloom and blur off | 18.4, 18.5 |
+
+The GPU is the limit (93 % busy). Per frame at 1280x720, `SOTC_GPU_TIMES`: G-buffer 24 ms, compute 17 ms, depth pass 15 ms, shadow maps 10 ms, the rest about 7 ms. No difference: far shadows reused, x86 memory order off, less grass, a larger texture budget; worse: `gmem`. The user asks for 60 FPS: 16.7 ms for all of it. Realistic order: 30 stable first (culling of triangles before the G-buffer and depth passes, cheaper shadows), then frame generation for 60 shown frames. The Dark Souls III port reaches 40-58 on the same chip with that kind of work.
 
 **Goal:** our own open-source repo: one Android app that recompiles PS4 games from the user's own dump, on the device, with a profile per game. First game: Shadow of the Colossus (SotC) on the AYN Thor.
 

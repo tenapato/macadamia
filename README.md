@@ -2,7 +2,7 @@
 
 A tough nut to crack: PS4 games, recompiled to run natively on Android handhelds.
 
-> **Status: early development.** The app installs and checks your device: its recompiler, processor and graphics. **No game runs yet.**
+> **Status: early development.** The app installs and checks your device: its recompiler, processor and graphics. Shadow of the Colossus starts and reaches gameplay on the AYN Thor, slowly and without most of its sound.
 
 Macadamia aims to be a general, open-source PS4 recompiler. One Android app will take your own game dump, translate its x86-64 code to ARM64 on the device, and run it with Vulkan graphics. Each game gets a profile; the core stays free of game-specific code.
 
@@ -14,7 +14,9 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 
 [Releases](https://github.com/tenapato/macadamia/releases) has the app (APK) and, for developers, the recompiler alone (zip). [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
-The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. On the AYN Thor the game renderer needs a Turnip driver, which the app loads from a `.zip`: the built-in driver cannot build its shaders.
+The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The app brings its own graphics driver (Turnip, for Adreno 7xx): the Thor's built-in driver cannot build the renderer's shaders.
+
+To play, unpack your own dump and copy the folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes that folder.
 
 `scripts/release.sh` builds, packs and tests a release; `scripts/release.sh --publish` also puts it on GitHub.
 
@@ -48,7 +50,7 @@ The phone recompiles the test programs itself, runs them, and the results are ch
 After the steps above:
 
 ```sh
-brew install openjdk@21 glslang && brew install --cask android-commandlinetools
+brew install openjdk@21 glslang meson bison flex pkgconf && brew install --cask android-commandlinetools
 sdkmanager --sdk_root=$HOME/Library/Android/sdk "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.5"
 android/build.sh --install     # fetches the submodules, builds the APK and installs it
 android/check.sh               # runs the app's own checks on the device

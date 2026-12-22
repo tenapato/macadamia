@@ -36,5 +36,6 @@ local.properties
 
 # The app: what build.sh prepares, and Gradle's output
 /android/prebuilt/
+/android/turnip/
 /android/build/
 /android/app/build/

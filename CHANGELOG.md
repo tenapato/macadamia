@@ -2,6 +2,23 @@
 
 Newest first. Each section is also the text of that version's GitHub release.
 
+## 0.3.0
+
+**Shadow of the Colossus runs.** The European version 1.00 starts, plays its intro and reaches gameplay in front of the Shrine on the AYN Thor. It is slow and unfinished: see below.
+
+**New**
+
+- The app finds your unpacked game in its folder, prepares it on the device and starts it.
+- A graphics driver is in the app: Mesa's Turnip with a feature the game needs (fragment shader barycentrics). Upstream expected it to work only on newer chips; it works on the Thor's Adreno 740, and is faster than imitating the feature. It also fixed black ground in our tests.
+- The recompiler translates all of this game's code: 59,721 functions with nothing missing, in about 5 minutes on the Thor. It learned masked vector loads and stores for that.
+
+**What to expect on the Thor**
+
+- About 16 FPS in front of the Shrine, the heaviest place we tested, at 960x540 scaled up; 18-19 with the sun shadows off (a button in the app). The first menus run at 30.
+- **The game does not use our recompiled code yet.** It runs by translating the code while it plays (FEX). Connecting the two is the next step.
+- Most game sound is missing (see 0.2.0).
+- Not tested: a colossus fight, saving and loading beyond the first save, long sessions.
+
 ## 0.2.0
 
 The first app. **No game runs yet:** it checks your device and shows that the parts work together.

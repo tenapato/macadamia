@@ -39,6 +39,11 @@ public class GameActivity extends SDLActivity {
             }
             String prepared = getIntent().getStringExtra("prepared");
             if (prepared != null) Os.setenv("SOTC_PREPARED_DIR", prepared, true);
+            // Measurements (tools/bench-game.sh): NAME=value lines in the app's folder, which other apps cannot write.
+            for (String line : Checks.text(new File(ext != null ? ext : getFilesDir(), "env.txt")).split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq > 0) Os.setenv(line.substring(0, eq).trim(), line.substring(eq + 1).trim(), true);
+            }
             Log.i(TAG, "game environment: " + settings.gameEnvironment(this));
         } catch (Exception e) {
             Log.e(TAG, "cannot set the native environment", e);

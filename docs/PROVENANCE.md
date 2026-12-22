@@ -6,6 +6,7 @@
 | `compiler/src` (five fixes) | [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY, `patches/rebuild-tool/0001`–`0005` | `0b962d1` | GPL-3.0-or-later |
 | `android/` | [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem and contributors, with code of shadPS4 and SotC-PC (`gpu/VENDOR.txt`, `runtime/VENDOR.txt`) | `682117c` | GPL-2.0-or-later |
 | `android/externals/` | Submodules at the commits the project above uses | see `git submodule status` | each its own, collected by `scripts/licenses.sh` |
+| `android/turnip/` (downloaded by `android/build-turnip.sh`) | [Mesa](https://gitlab.freedesktop.org/mesa/mesa), with `android/patches/turnip` by AjncSystem | `fdae82f` | MIT |
 | `tests/recomp/` | Written for Macadamia. `GuestState` in `host/host.cpp` follows the layout in `compiler/docs/RECOMP_ABI.md` | – | GPL-3.0-or-later |
 
 FEX is not in this repository: `compiler/fetch-fex.sh` downloads FEX 2609.1 (MIT) when the compiler is built. FEX does not accept

@@ -36,6 +36,8 @@ rmdir $pre/lib
 cp compiler/out/android/macadamia-recomp $pre/jniLibs/arm64-v8a/libmacadamia_recomp.so
 cp -R compiler/out/android/bundle $pre/assets/bundle
 cp android/about.txt $pre/assets/about.txt
+android/build-turnip.sh > /dev/null
+cp android/turnip/turnip-macadamia.zip $pre/assets/
 scripts/licenses.sh app $pre/assets/licenses
 {
     echo "Macadamia: GNU General Public License, version 3 or later, with the additional terms below."

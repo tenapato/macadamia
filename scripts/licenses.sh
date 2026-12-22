@@ -19,6 +19,7 @@ cp "$deps/android/ndk/android-ndk-r29/NOTICE" "$to/Android-NDK.txt"
 cp "$deps/android/ndk/android-ndk-r29/NOTICE.toolchain" "$to/Android-NDK-toolchain.txt"
 [[ $kind == app ]] || exit 0
 
+cp android/turnip/mesa/licenses/MIT "$to/Mesa-Turnip.txt"
 ext=android/externals gpu=android/app/src/main/cpp/gpu
 cp android/LICENSE "$to/ShadowOfTheColossus-Android.txt"
 cp "$gpu/shadps4/LICENSE" "$to/shadPS4.txt"

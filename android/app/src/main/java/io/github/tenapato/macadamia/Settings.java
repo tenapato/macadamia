@@ -67,6 +67,7 @@ final class Settings {
     static final String[][] PERF_EFFECTS = {
             {"fx_bloom", "Bloom (brilho em volta da luz)", "bloom"},
             {"fx_blur", "Desfoque de profundidade", "blur"},
+            {"fx_shadows", "Sombras do sol", "shadows"},   // macadamia: 16 -> 18-19 FPS there
             {"fx_taa", "Antisserrilhado temporal (TAA)", ""}};
 
     // Grass options of the in-game menu (values as on SotC-PC; "1"/"2" = as on PS4).
@@ -101,7 +102,8 @@ final class Settings {
         DEFAULTS.put("skip_film", false);
         for (String[] e : EFFECTS) DEFAULTS.put(e[0], true);
         for (String[] e : PERF_EFFECTS) DEFAULTS.put(e[0], false);
-        DEFAULTS.put("render_res", "1280x720");
+        DEFAULTS.put("fx_shadows", true);
+        DEFAULTS.put("render_res", "960x540");   // macadamia: 16 FPS in front of the Shrine on the Thor, 14 with 1280x720
         DEFAULTS.put("perf_culling", true);
         DEFAULTS.put("perf_record_thread", true);
         DEFAULTS.put("perf_dma", true);

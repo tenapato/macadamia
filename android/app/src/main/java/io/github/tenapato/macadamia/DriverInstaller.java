@@ -29,8 +29,8 @@ import java.util.zip.ZipInputStream;
  * The chosen package is extracted into app-private storage, where the linker may dlopen it.
  */
 final class DriverInstaller {
-    /** The device's own driver: no driver package is shipped with the app yet. */
-    static final String DEFAULT = "system";
+    /** Mesa's Turnip with the patches of android/patches/turnip (android/build-turnip.sh). */
+    static final String DEFAULT = "bundled:turnip-macadamia.zip";
 
     static final class Driver {
         final String name;

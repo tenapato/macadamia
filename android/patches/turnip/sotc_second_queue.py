@@ -60,33 +60,14 @@ else:
     print(f"{dev}: already applied")
 
 # 2. KGSL context per queue, with a higher priority for queue index 1.
-kgsl = "src/freedreno/vulkan/tu_knl_kgsl.cc"
+# (macadamia: the upstream's edit was made on top of the 8xx patches of Adreno-Tools-Drivers, which moved this code. This one is for plain Mesa.)
 edit(
-    kgsl,
-    "kgsl_context_create(struct tu_device *dev, uint32_t *context_id)\n"
-    "{\n"
+    "src/freedreno/vulkan/tu_knl_kgsl.cc",
     "   struct kgsl_drawctxt_create req = {\n"
     "      .flags = KGSL_CONTEXT_SAVE_GMEM |\n"
     "              KGSL_CONTEXT_NO_GMEM_ALLOC |\n"
     "              KGSL_CONTEXT_PREAMBLE,\n"
     "   };\n",
-    "kgsl_context_create(struct tu_device *dev, uint32_t *context_id,\n"
-    "                    uint32_t extra_flags = 0 /* sotc: second queue priority */)\n"
-    "{\n"
-    "   struct kgsl_drawctxt_create req = {\n"
-    "      .flags = KGSL_CONTEXT_SAVE_GMEM |\n"
-    "              KGSL_CONTEXT_NO_GMEM_ALLOC |\n"
-    "              KGSL_CONTEXT_PREAMBLE | extra_flags,\n"
-    "   };\n",
-    "sotc: second queue priority",
-)
-edit(
-    kgsl,
-    "kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)\n"
-    "{\n"
-    "   int ret = kgsl_context_create(dev, &queue->msm_queue_id);\n",
-    "kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)\n"
-    "{\n"
     "   /* sotc: the second queue of a family gets a higher KGSL priority (lower value). */\n"
     "   uint32_t extra = 0;\n"
     "   if (queue->vk.index_in_family == 1) {\n"
@@ -94,6 +75,10 @@ edit(
     "      const unsigned prio = v ? (unsigned)atoi(v) : 1u;\n"
     "      extra = (prio << KGSL_CONTEXT_PRIORITY_SHIFT) & KGSL_CONTEXT_PRIORITY_MASK;\n"
     "   }\n"
-    "   int ret = kgsl_context_create(dev, &queue->msm_queue_id, extra);\n",
+    "   struct kgsl_drawctxt_create req = {\n"
+    "      .flags = KGSL_CONTEXT_SAVE_GMEM |\n"
+    "              KGSL_CONTEXT_NO_GMEM_ALLOC |\n"
+    "              KGSL_CONTEXT_PREAMBLE | extra,\n"
+    "   };\n",
     "sotc: the second queue of a family",
 )
