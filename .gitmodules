@@ -1,0 +1,41 @@
+[submodule "android/externals/SDL"]
+	path = android/externals/SDL
+	url = https://github.com/libsdl-org/SDL.git
+	shallow = true
+[submodule "android/externals/libadrenotools"]
+	path = android/externals/libadrenotools
+	url = https://github.com/bylaws/libadrenotools.git
+	shallow = true
+[submodule "android/externals/FEX"]
+	path = android/externals/FEX
+	url = https://github.com/FEX-Emu/FEX.git
+	shallow = true
+[submodule "android/externals/third_party/LibAtrac9"]
+	path = android/externals/third_party/LibAtrac9
+	url = https://github.com/Thealexbarney/LibAtrac9.git
+	shallow = true
+[submodule "android/externals/ext-boost"]
+	path = android/externals/ext-boost
+	url = https://github.com/shadps4-emu/ext-boost.git
+	shallow = true
+[submodule "android/externals/zydis"]
+	path = android/externals/zydis
+	url = https://github.com/zyantific/zydis.git
+	shallow = true
+[submodule "android/externals/Vulkan-Headers"]
+	path = android/externals/Vulkan-Headers
+	url = https://github.com/KhronosGroup/Vulkan-Headers.git
+	shallow = true
+[submodule "android/externals/VulkanMemoryAllocator"]
+	path = android/externals/VulkanMemoryAllocator
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+	shallow = true
+[submodule "android/externals/robin-map"]
+	path = android/externals/robin-map
+	url = https://github.com/Tessil/robin-map.git
+	shallow = true
+[submodule "compiler/third_party/FEX"]
+	path = compiler/third_party/FEX
+	url = https://github.com/FEX-Emu/FEX.git
+	update = none
+	shallow = true
