@@ -8,6 +8,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(SOTC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 set(EXT "${SOTC_ROOT}/externals")
 
+# macadamia: __FILE__ (log messages, assertions) gives paths from the top of the repository, not the folders of the computer
+# that builds. FEX is built apart: cmake/fex-android-toolchain.cmake does the same. scripts/check-paths.py checks the result.
+get_filename_component(REPO_ROOT "${SOTC_ROOT}/.." ABSOLUTE)
+add_compile_options("-ffile-prefix-map=${REPO_ROOT}/=" "-ffile-prefix-map=${ANDROID_NDK}/=ndk/")
+
 # SDL3: window/surface, gamepad, audio and the Java <-> native main thread.
 set(SDL_SHARED ON CACHE BOOL "" FORCE)
 set(SDL_STATIC OFF CACHE BOOL "" FORCE)

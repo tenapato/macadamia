@@ -66,9 +66,9 @@ This repo never contains games, firmware, keys, recompiled game code, or shader 
 
 The recompiler in `compiler/` is a modified version of the [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89, with fixes from [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY. [docs/PROVENANCE.md](docs/PROVENANCE.md) lists sources, commits and changes.
 
-The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [shadPS4](https://github.com/shadps4-emu/shadPS4).
+The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [ShadowOfTheColossus-PC](https://github.com/AjncSystem/ShadowOfTheColossus-PC) and [shadPS4](https://github.com/shadps4-emu/shadPS4).
 
-Also used: [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others
+Also used: [Mesa](https://mesa3d.org) (the graphics driver), [ps4-pkg-tools](https://github.com/xXJSONDeruloXx/ps4-pkg-tools) (opens packages), [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others. The app shows all their licences in its settings.
 
 ## Licence
 

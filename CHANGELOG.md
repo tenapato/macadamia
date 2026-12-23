@@ -11,6 +11,22 @@ Newest first. Each section is also the text of that version's GitHub release, wh
 - A damaged file, a file of another game or a full device does not touch the saves you have. A restore that is cut off is finished, or undone, before the game starts.
 - The page shows when the game last saved. Close the game before you copy or restore its saves.
 
+## 0.7.0
+
+**The on-screen buttons leave the picture free when you play with real ones.**
+
+- The touch buttons hide as soon as you press a button or a trigger or move a stick, and stay hidden, also during a film. Before, they came back after 30 seconds. A stick that is a little off centre does not count.
+- Touch the screen to bring them back. That first touch presses nothing. They also come back when the controller disconnects.
+- A touch button that you still hold when they hide is let go in the game at once.
+- **Settings > Touch controls**: automatic, always or never. The quick menu in the game (swipe from the left edge, or L3 + R3) has the same choice, and opens with "never" too.
+
+## 0.6.1
+
+**Cleaner files, for when the project is public.** Nothing changes in how games run.
+
+- The app no longer contains folder names of the computer that built it. A release is refused if one comes back.
+- Licences in Settings: added the missing ones of SoftFloat, AMD FSR, SDL's colour conversion and some parts of shadPS4. The credits now name Mesa and ps4-pkg-tools.
+
 ## 0.5.1
 
 - A little faster (1-2 % in front of the Shrine): the graphics chip now waits only where the game itself asks for it. Before, it waited whenever two jobs shared a block of memory. That halves the renderer's waits, from about 620 to 310 per frame. (PAT-120)

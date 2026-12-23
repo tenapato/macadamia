@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #include "runtime.h"
 #include "runtime_event.h"
+#include "pad_in_use.h"
 #include "gpu/bbgpu.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -411,10 +412,10 @@ static void sample_host(PadData *d) {
         if (g) {
             for (int b=0;b<SDL_GAMEPAD_BUTTON_COUNT && !input;++b)
                 if (SDL_GetGamepadButton(g,(SDL_GamepadButton)b)) input=1;
-            for (int a=0;a<SDL_GAMEPAD_AXIS_COUNT && !input;++a) {
-                const int v=SDL_GetGamepadAxis(g,(SDL_GamepadAxis)a);
-                if (v>12000 || v<-12000) input=1;
-            }
+            if (stick_in_use(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX),SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY)) ||
+                stick_in_use(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX),SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY)) ||
+                trigger_in_use(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFT_TRIGGER)) ||
+                trigger_in_use(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))) input=1;
         }
         bbgpu_physical_pad(g!=NULL,input);
     }
