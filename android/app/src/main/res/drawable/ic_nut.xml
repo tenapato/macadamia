@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A cracked macadamia: the shell, the nut inside -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#8A5230" android:pathData="M54,29a25,25 0 1,0 0,50a25,25 0 1,0 0,-50z" />
-    <path android:fillColor="#F6E3C0" android:pathData="M54,35a19,19 0 1,0 0,38a19,19 0 1,0 0,-38z" />
-    <path android:fillColor="#8A5230" android:pathData="M30,44L45,49L41,56L56,58L50,65L78,70L79,62L59,56L64,50L50,47L53,40L31,38z" />
-    <path android:fillColor="#E8A854" android:pathData="M33,44.5L49,48.5L44.500,54.500L60,57L54,63L77,66.500L77.500,64.500L57,60.500L62.500,54.500L48,52L52,46L33.500,42z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:translateX="128" android:translateY="128">
+    <path android:fillColor="#FFEDC8" android:pathData="M28 135A101 101 0 1 1 228 135L178 85 128 135 78 85Z"/>
+    <path android:fillColor="#FFB55B" android:pathData="M12 134L48 170 78 140 128 190 178 140 208 170 244 134A117 117 0 0 1 12 134Z"/>
+    </group>
 </vector>
