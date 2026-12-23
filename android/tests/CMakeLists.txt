@@ -18,6 +18,7 @@ add_executable(sotc_tests
     test_boot_image.cpp
     test_sotc_modes.cpp
     test_import_tables.cpp
+    test_touch_controls.cpp
     testing.h
     # The boot image reader is compiled here; the mode patches are included by the test itself,
     # because their tables live in an anonymous namespace.
