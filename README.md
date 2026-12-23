@@ -16,7 +16,7 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 
 The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The app brings its own graphics driver ([Macadamia Turnip](https://github.com/tenapato/macadamia-turnip), for Adreno 7xx): the Thor's built-in driver cannot build the renderer's shaders.
 
-The app opens on a library of your games. To add one, tap **Add game** and pick the PKG of your own dump: the app unpacks it into its folder, and you can leave the app while it works. Packages straight from the store are encrypted and cannot be opened. You can also copy an unpacked folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes the games in it, but not your PKG.
+The app opens on a library of your games. To add one, tap **Add game** and pick the PKG of your own dump: the app unpacks it into its folder, and you can leave the app while it works. Packages straight from the store are encrypted and cannot be opened. You can also copy an unpacked folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes the games and the saves in it, but not your PKG. To keep the saves, use **Save a copy** on the game's page first, and **Restore** after installing the app again.
 
 When a game stops, its page offers **Save a report**; when it looks wrong, open the menu in the game (L3 + R3) and choose **Report a problem**. Both make one file with the logs, the versions, the device and, while the game runs, a picture. You see what is in it first, and the app sends nothing by itself.
 
@@ -68,9 +68,9 @@ This repo never contains games, firmware, keys, recompiled game code, or shader 
 
 The recompiler in `compiler/` is a modified version of the [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89, with fixes from [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY. [docs/PROVENANCE.md](docs/PROVENANCE.md) lists sources, commits and changes.
 
-The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [shadPS4](https://github.com/shadps4-emu/shadPS4).
+The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [ShadowOfTheColossus-PC](https://github.com/AjncSystem/ShadowOfTheColossus-PC) and [shadPS4](https://github.com/shadps4-emu/shadPS4).
 
-Also used: [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others
+Also used: [Mesa](https://mesa3d.org) (the graphics driver), [ps4-pkg-tools](https://github.com/xXJSONDeruloXx/ps4-pkg-tools) (opens packages), [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others. The app shows all their licences in its settings.
 
 ## Licence
 

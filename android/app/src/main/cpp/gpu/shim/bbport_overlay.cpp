@@ -35,6 +35,7 @@
 #include "imgui_internal.h"
 #include "sdl_window.h"
 #include "stb_image.h"
+#include "touch_visibility.h"
 #include "video_core/renderer_vulkan/vk_framegen.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -2475,7 +2476,7 @@ void BuildDrawerRows() {
                                SaveLauncherSetting("shadow_reuse", i ? "true" : "false");
                            }});
     drawer_rows.push_back({L("Controles na tela", "Touch controls"),
-                           {L("Automático", "Automatic"), L("Sempre", "Always"), L("Desligados", "Off")},
+                           {L("Automático", "Automatic"), L("Sempre", "Always"), L("Desligados", "Never")},
                            [] { return TouchModeGet(); },
                            [](int i) { TouchModeSet(i); }});
     drawer_rows.push_back({L("Posição dos controles", "Controls layout"),
@@ -3081,9 +3082,9 @@ bool DrawerPad(const SDL_Event& event) {
 
 // ---- sotc: the on-screen touch controls (as in phone games) ---------------------------------
 // The PS4 pad drawn over the game: two sticks, the d-pad, the face buttons, the shoulders, L3/R3,
-// Options and the touchpad. They hide while a physical controller is in use (connected and with
-// input in the last 30 s) and come back when it leaves or the screen is touched. The drawer has the
-// mode (auto / always / off) and the layout editor (drag, save, default). Under imgui_mutex (the
+// Options and the touchpad. When they show is in touch_visibility.h. The drawer and the app's
+// settings (TouchButtons.java) have the mode (automatic / always / never), the drawer also the
+// layout editor (drag, save, default). Under imgui_mutex (the
 // window thread's events and the present thread's drawing); the pad state the runtime reads
 // (bbgpu_touch_pad) is atomic.
 namespace Touch {
@@ -3121,7 +3122,7 @@ std::vector<Control> controls = {
     {"options", Kind::Button, kOptions, "OPTIONS", 0.58f, 0.13f, 0.05f},
 };
 
-int mode = 0;  // 0 auto, 1 always, 2 off
+TouchVisibility visibility;
 bool loaded = false;
 bool editing = false;
 std::vector<std::pair<float, float>> edit_backup;
@@ -3146,14 +3147,6 @@ std::vector<Finger> fingers;
 
 std::atomic<u32> out_buttons{0};
 std::atomic<int> out_stick[4] = {-1, -1, -1, -1};
-std::atomic<bool> pad_connected{false};
-std::atomic<long long> last_pad_ms{0}, last_touch_ms{0};
-
-long long NowMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
-}
 
 std::filesystem::path LayoutPath() {
     const auto settings = LauncherSettingsPath();
@@ -3177,8 +3170,9 @@ void Load() {
     std::string key;
     while (in >> key) {
         if (key == "mode") {
+            int mode = 0;
             in >> mode;
-            mode = std::clamp(mode, 0, 2);
+            visibility.mode = std::clamp(mode, 0, 2);
             continue;
         }
         float x = 0, y = 0;
@@ -3200,18 +3194,10 @@ void Save() {
         return;
     }
     std::ofstream out(path, std::ios::trunc);
-    out << "mode " << mode << "\n";
+    out << "mode " << visibility.mode << "\n";
     for (const Control& c : controls) {
         out << c.id << " " << c.x << " " << c.y << "\n";
     }
-}
-
-bool PhysicalActive() {
-    if (!pad_connected.load(std::memory_order_relaxed)) {
-        return false;
-    }
-    const long long pad = last_pad_ms.load(std::memory_order_relaxed);
-    return pad > 0 && NowMs() - pad < 30000 && pad > last_touch_ms.load(std::memory_order_relaxed);
 }
 
 bool Shown() {
@@ -3222,7 +3208,7 @@ bool Shown() {
     if (menu_open || drawer_open.load(std::memory_order_relaxed) || text_entry_active || list_active) {
         return false;
     }
-    return mode == 1 || (mode == 0 && !PhysicalActive());
+    return visibility.Shown();
 }
 
 void Release() {
@@ -3348,8 +3334,10 @@ bool Event(const SDL_Event& event) {
     const SDL_FingerID id = event.tfinger.fingerID;
     auto it = std::find_if(fingers.begin(), fingers.end(), [&](const Finger& f) { return f.id == id; });
     if (down) {
-        last_touch_ms.store(NowMs(), std::memory_order_relaxed);  // a touch: the controls come back
-        if (!Shown()) {
+        Load();
+        const bool visible = visibility.Touch();
+        if (!Shown() || (!visible && !editing)) {
+            Release();  // what was held when they hid
             return false;
         }
         if (editing) {
@@ -3547,12 +3535,12 @@ void Draw() {
 
 int TouchModeGet() {
     Touch::Load();
-    return Touch::mode;
+    return Touch::visibility.mode;
 }
 
 void TouchModeSet(int value) {
     Touch::Load();
-    Touch::mode = std::clamp(value, 0, 2);
+    Touch::visibility.mode = std::clamp(value, 0, 2);
     Touch::Save();
 }
 
@@ -3648,6 +3636,9 @@ bool HandleEvent(const SDL_Event& event) {
     std::scoped_lock lock{imgui_mutex};
     if (!initialized) {
         return false;
+    }
+    if (event.type == SDL_EVENT_DID_ENTER_FOREGROUND && !Touch::editing) {
+        Touch::loaded = false;  // the app's settings may have changed the mode meanwhile
     }
     ImGuiIO& io = ImGui::GetIO();
     // sotc: F7 switches 30 -> 60 -> unlimited FPS, as the menu's FPS choice (kept for the launcher).
@@ -3945,7 +3936,7 @@ bool Visible() {
            (menu_open || text_entry_active || list_active || OverlayOn() || PerfBarOn() || ToastShown() ||
             LoadingShown() || TriggerPending() || upscaler_label.load(std::memory_order_relaxed) ||
             DrawerEnabled() ||  // sotc: the drawer's handle is always on the edge of the screen
-            Touch::mode != 2 || Touch::editing);  // sotc: the on-screen controls
+            Touch::visibility.mode != TouchVisibility::kNever || Touch::editing);  // sotc: the on-screen controls
 }
 
 void SetUpscalerLabel(const char* label) {
@@ -4234,8 +4225,14 @@ extern "C" void bbgpu_toggle_drawer(void) {
 
 // sotc-android: the on-screen touch controls' pad state (PS4 button bits; sticks 0..255, -1: not
 // touched). The runtime's pad sample (runtime_pad.c) adds it to the game's input. 1 when anything
-// is held.
+// is held. Hidden controls hold nothing: a finger still on one is let go at once, not at the next
+// drawn frame.
 extern "C" int bbgpu_touch_pad(uint32_t* buttons, int sticks[4]) {
+    if (!BbOverlay::Touch::visibility.Shown()) {
+        *buttons = 0;
+        std::fill_n(sticks, 4, -1);
+        return 0;
+    }
     const u32 b = BbOverlay::Touch::out_buttons.load(std::memory_order_relaxed);
     int any = b != 0;
     *buttons = b;
@@ -4249,8 +4246,5 @@ extern "C" int bbgpu_touch_pad(uint32_t* buttons, int sticks[4]) {
 // sotc-android: the physical controller's state, from each pad sample: whether one is connected
 // and whether it has input now (the touch controls hide while it is in use).
 extern "C" void bbgpu_physical_pad(int connected, int input) {
-    BbOverlay::Touch::pad_connected.store(connected != 0, std::memory_order_relaxed);
-    if (connected && input) {
-        BbOverlay::Touch::last_pad_ms.store(BbOverlay::Touch::NowMs(), std::memory_order_relaxed);
-    }
+    BbOverlay::Touch::visibility.Pad(connected != 0, input != 0);
 }

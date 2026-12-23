@@ -75,10 +75,13 @@ TXT
 apk=macadamia-$version.apk
 cp android/app/build/outputs/apk/release/app-release.apk "$out/$apk"
 (cd "$out" && zip -qrX "$name.zip" "$name" && unzip -q "$name.zip" -d check)
+scripts/check-paths.py "$out/$apk" "$out/$name.zip"
 
 cmake -S android/tests -B build/app-tests -G Ninja > /dev/null
 cmake --build build/app-tests > /dev/null
 build/app-tests/sotc_tests
+android/tests/saves.sh
+android/tests/java.sh
 if ((device)); then
     # The phone runs the released files: the unpacked zip, and the APK.
     python3 -u tests/recomp/run.py --device --phone-tool "$out/check/$name" | tee "$out/tests.txt"

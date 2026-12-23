@@ -28,6 +28,7 @@ public class GamePageActivity extends BaseActivity {
     private Library.Game game;
     private Button play;
     private LinearLayout report;
+    private GameSaves saves;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -42,6 +43,19 @@ public class GamePageActivity extends BaseActivity {
         }
         build();
         if (state == null && getIntent().getBooleanExtra(PLAY, false) && game.supported()) play();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (report != null) ReportOffer.show(this, report, game.id, about());   // back from the game, or it stopped
+        if (saves != null) saves.refresh();   // the game may have saved
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (saves != null && result == RESULT_OK) saves.picked(request, data);
     }
 
     private void build() {
@@ -91,6 +105,10 @@ public class GamePageActivity extends BaseActivity {
         page.addView(row);
         report = column();
         page.addView(report);
+        if (game.supported()) {
+            saves = new GameSaves(this, game);
+            page.addView(saves.view());
+        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -112,12 +130,6 @@ public class GamePageActivity extends BaseActivity {
                 }
             });
         }, "art").start();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (report != null) ReportOffer.show(this, report, game.id, about());   // back from the game, or it stopped
     }
 
     /** The game in one line, for a report. */
@@ -153,12 +165,20 @@ public class GamePageActivity extends BaseActivity {
 
     // ---- play -------------------------------------------------------------------------------------
 
+    private boolean savesBusy() {
+        if (!GameSaves.busy()) return false;
+        Toast.makeText(this, "Wait for the save copy or restore to finish, then press Play.", Toast.LENGTH_LONG).show();
+        return true;
+    }
+
     private void play() {
+        if (savesBusy()) return;
         play.setEnabled(false);
         play.setText("Preparing…");
         new Thread(() -> {
             String error = null;
             try {
+                GameSaves.recover(this, game);
                 Library.prepare(this, game);
             } catch (IOException e) {
                 error = e.getMessage();
@@ -172,6 +192,7 @@ public class GamePageActivity extends BaseActivity {
                     showText("The game could not be prepared", message);
                     return;
                 }
+                if (isDestroyed() || savesBusy()) return;
                 Library.notePlayed(this, game);
                 startActivity(new Intent(this, GameActivity.class).putExtra("game", game.dir.getPath()).putExtra(ReportActivity.GAME, about())
                         .putExtra("prepared", Library.preparedDir(this, game).getPath()));
