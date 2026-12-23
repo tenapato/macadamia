@@ -83,6 +83,16 @@ jobs:
           cmake -S compiler -B build/compiler -G Ninja -DBB_RECOMP_CC="$LLVM_BIN/clang" -DBB_RECOMP_CXX="$LLVM_BIN/clang++" \
             -DBB_RECOMP_LLVM_DIR="$(realpath "$LLVM_BIN/../lib/cmake/llvm")" -DBB_RECOMP_JOBS="$(nproc)"
           cmake --build build/compiler
+      # What Gradle and the unit tests download, about 160 MB for one file alone: Maven Central refuses a machine that asks for it on every run (error 429).
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+            ~/.m2/repository/org/robolectric
+          key: gradle-${{ hashFiles('android/build.gradle', 'android/app/build.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
       - name: build, pack and test
         run: scripts/release.sh --ci
       - name: logs
