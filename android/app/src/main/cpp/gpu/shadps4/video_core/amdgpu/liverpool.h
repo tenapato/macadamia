@@ -45,6 +45,8 @@ extern "C" std::uint64_t runtime_disabled_optimizations;
 
 namespace AmdGpu {
 
+union PM4Header; // macadamia
+
 /// sotc: true on the draw thread only (Liverpool::BackLoop sets it when the thread starts, the
 /// thread never changes). Replaces the std::this_thread::get_id() comparison of OnBackThread.
 inline thread_local bool t_on_back_thread = false;
@@ -547,7 +549,12 @@ private:
         u32 num_stages{};
         u32 line{}; ///< sotc: SOTC_SLOW_OPS: the source line that queued a Func op (liverpool.cpp/.h)
         Common::UniqueFunction<void> func;
+        u64 guest_sync{}; ///< macadamia: Liverpool::guest_sync when it was queued
     };
+    /// macadamia: SOTC_GUEST_SYNC: counts the packets with which the game makes its GPU wait (command processor).
+    u64 guest_sync{1};
+    u32 guest_queue{};
+    void NoteGuestPacket(const PM4Header* header, u32 queue);
     static constexpr u32 RegChunkDwords = 64;
     static constexpr u32 NumRegChunks = Regs::NumRegs / RegChunkDwords;
     // sotc: A/B knobs of the draw thread ring, read once in the constructor. SOTC_BACK_RING is
