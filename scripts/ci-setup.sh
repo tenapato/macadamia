@@ -53,6 +53,22 @@ if [[ ! -x $sdkmanager ]]; then
     mkdir -p "$ANDROID_HOME/cmdline-tools"
     mv "$work/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
 fi
+# The unit tests need Robolectric, hundreds of MB: from Google's copy of Maven Central, because Maven Central refuses a machine that asks too often (error 429).
+if [[ $kind == build ]]; then
+    mkdir -p ~/.gradle/init.d
+    cat > ~/.gradle/init.d/robolectric-mirror.gradle <<'GRADLE'
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+beforeSettings { settings ->   // before the project's own repositories: asked first
+    settings.dependencyResolutionManagement.repositories.maven {
+        name = 'MavenCentralMirror'
+        url = mirror
+        content { includeGroupByRegex 'org\\.robolectric.*' }
+    }
+}
+allprojects { tasks.withType(Test).configureEach { systemProperty 'robolectric.dependency.repo.url', mirror } }   // what Robolectric gets by itself while testing
+GRADLE
+fi
+
 packages=("build-tools;35.0.0")
 [[ $kind == publish ]] || packages+=("platforms;android-36" "ndk;28.2.13676358" "cmake;3.31.5")
 (set +o pipefail; yes | "$sdkmanager" --licenses > /dev/null 2>&1)

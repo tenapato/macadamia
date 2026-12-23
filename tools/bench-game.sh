@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Measures the frame rate of Shadow of the Colossus at the last save, with nobody touching the controls, on the connected device:
+# Measures the frame rate of Shadow of the Colossus in front of the Shrine, with nobody touching the controls, on the connected device:
 #   tools/bench-game.sh [-s <screenshot.png>] [NAME=value ...]      the renderer's environment variables, over the app's own
-# Needs the game in the app and a save (the first one, in front of the Shrine, is the heaviest scene). Prints the average of the last 10 s, thread and GPU load.
+# Needs the game in the app, but no save: "nointro" makes the game start in the world by itself (this heavy scene) and leave its saves alone. It does not
+# look for them, so after Quit Game its title menu has no Continue. Test saves without "nointro". Prints the average of the last 10 s, thread and GPU load.
 set -euo pipefail
 app=io.github.tenapato.macadamia dir=/sdcard/Android/data/io.github.tenapato.macadamia/files
 shot=
@@ -12,7 +13,7 @@ printf '%s\n' 'SOTC_CVARS=doIndexBufferCulling=0 doSunShadowIndexBufferCulling=0
 trap 'adb shell "rm -f /sdcard/Android/data/io.github.tenapato.macadamia/files/env.txt" < /dev/null' EXIT
 adb shell "am start -n $app/.HomeActivity --ez play true" > /dev/null
 sleep "${BOOT:-24}"
-for _ in 1 2; do adb shell input swipe 1680 722 1680 722 180; sleep 4; done     # the on-screen cross: "Press Any Button", "Continue"
+for _ in 1 2; do adb shell input swipe 1680 722 1680 722 180; sleep 4; done     # the on-screen cross: starts the game
 sleep "${SETTLE:-16}"   # the area loads, and new shaders are compiled
 pid=$(adb shell "pidof $app:game" < /dev/null) || { echo "the game stopped: $*"; exit 1; }
 cpu() { adb shell "for t in /proc/$pid/task/*; do echo \$(cat \$t/comm | tr ' ' _) \$(cut -d')' -f2 \$t/stat | cut -d' ' -f13,14); done" < /dev/null; }
