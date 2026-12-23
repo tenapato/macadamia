@@ -22,7 +22,7 @@ final class Scrub {
             {"(\\bMacadamia\\s*: key )[^\\n]*", "$1<removed>"},
             {"(ImeDialog text: ).*", "$1<removed>"},
             {"(BB_(?:USER_NAME|IME_TEXT)=)[^,}\\n]*", "$1<removed>"},
-            {"(gamepad connected: |audio device(?: chosen| \\d+): )[^\\n]*", "$1<name>"},
+            {"(gamepad connected: |Controller (?:dis)?connected: |Controle (?:des)?conectado: |audio device(?: chosen| \\d+): )[^\\n]*", "$1<name>"},
             {"(gamepad added: )[^\\n]*?( \\(type -?\\d+\\))", "$1<name>$2"},
             {"(gamepad=)(?!none\\b)[^\\n]*", "$1<name>"},
             {"(audio device )\"[^\\n]*\"", "$1<name>"},

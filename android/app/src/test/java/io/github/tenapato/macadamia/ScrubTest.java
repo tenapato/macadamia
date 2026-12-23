@@ -35,6 +35,14 @@ public class ScrubTest {
     }
 
     @Test
+    public void controllerEventsHideNamesInBothRuntimeLanguages() {
+        for (String action : new String[] {"Controller connected", "Controller disconnected", "Controle conectado", "Controle desconectado"}) {
+            String prefix = "[00:00:02.479] [INPUT   ] " + action + ": ";
+            becomes(prefix + "<name>\nnext", prefix + "Bob's Controller (rumble)\nnext");
+        }
+    }
+
+    @Test
     public void places() {
         becomes("Runtime: cannot open save file /savedata0/x (<data>/files/user/savedata/x): errno 2", "Runtime: cannot open save file /savedata0/x (" + DATA + "/user/savedata/x): errno 2");
         becomes("native args: [--files-dir, <data>/files]", "native args: [--files-dir, /data/user/0/io.github.tenapato.macadamia/files]");
