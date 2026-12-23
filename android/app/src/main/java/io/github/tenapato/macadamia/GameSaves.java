@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.FileUtils;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.text.format.DateUtils;
@@ -246,7 +247,7 @@ final class GameSaves {
             try {
                 try (InputStream in = new FileInputStream(made); OutputStream out = page.getContentResolver().openOutputStream(uri, "wt")) {
                     if (out == null) throw new IOException("no stream");
-                    in.transferTo(out);
+                    FileUtils.copy(in, out);
                 }
                 try (InputStream in = page.getContentResolver().openInputStream(uri)) {
                     same = in != null && SaveCopy.hash(in).equals(SaveCopy.hash(made));
