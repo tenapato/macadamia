@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -211,7 +212,10 @@ public class SettingsActivity extends BaseActivity {
 
     private String asset(String name) {
         try (InputStream in = getAssets().open(name)) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int n; (n = in.read(buffer)) != -1; ) bytes.write(buffer, 0, n);
+            return bytes.toString(StandardCharsets.UTF_8.name()).trim();
         } catch (IOException e) {
             return "missing: " + name;
         }

@@ -144,7 +144,8 @@ final class Report {
             String first = read(in, 0, head), last = read(in, size - tail, tail);
             // Whole lines only: a rule of Scrub may need the part that was cut off.
             first = first.substring(0, first.lastIndexOf('\n') + 1);
-            last = last.substring(last.indexOf('\n') + 1);
+            int newline = last.indexOf('\n');
+            last = newline < 0 ? "" : last.substring(newline + 1);
             return first + "[... " + (size - head - tail >> 10) + " KB left out ...]\n" + last;
         } catch (IOException e) {
             return "The log could not be read.\n";
@@ -173,16 +174,31 @@ final class Report {
             }, "logcat limit");
             limit.setDaemon(true);
             limit.start();
-            byte[] all;
             try (InputStream in = p.getInputStream()) {
-                all = in.readAllBytes();
+                String text = logTail(in, TAIL);
+                return text.isEmpty() ? "Android has no messages of this run.\n" : text;
             }
-            String text = new String(all, StandardCharsets.UTF_8);
-            if (text.length() > TAIL) text = "[... the beginning is left out ...]\n" + text.substring(text.indexOf('\n', text.length() - TAIL) + 1);
-            return text.isEmpty() ? "Android has no messages of this run.\n" : text;
         } catch (IOException e) {
             return "Android's log could not be read.\n";
         }
+    }
+
+    /** Keep a bounded tail on Android 12 too. Never include a line whose identifying prefix was discarded. */
+    static String logTail(InputStream in, int limit) throws IOException {
+        byte[] ring = new byte[limit];
+        int at = 0;
+        long count = 0;
+        for (int n; (n = in.read(ring, at, limit - at)) != -1; ) {
+            at = (at + n) % limit;
+            count += n;
+        }
+        if (count <= limit) return new String(ring, 0, (int) count, StandardCharsets.UTF_8);
+        byte[] ordered = new byte[limit];
+        System.arraycopy(ring, at, ordered, 0, limit - at);
+        System.arraycopy(ring, 0, ordered, limit - at, at);
+        String tail = new String(ordered, StandardCharsets.UTF_8);
+        int newline = tail.indexOf('\n');
+        return "[... the beginning is left out ...]\n" + (newline < 0 ? "" : tail.substring(newline + 1));
     }
 
     // ---- the file -----------------------------------------------------------------------------------

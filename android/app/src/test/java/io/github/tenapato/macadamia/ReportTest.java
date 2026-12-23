@@ -135,6 +135,19 @@ public class ReportTest {
         assertEquals(1, cut);
     }
 
+    @Test
+    public void truncatedLogsDropPrivateLinesEvenWithoutATrailingNewline() throws Exception {
+        File log = new File(ctx.getFilesDir(), "private.log");
+        String line = "Runtime: ImeDialog text: private";
+        write(log, line);
+        assertFalse(Report.ends(log, started, 4, 7).contains("private"));
+        assertFalse(Report.logTail(new ByteArrayInputStream(line.getBytes()), 7).contains("private"));
+        String tail = Report.logTail(new ByteArrayInputStream((line + "\nSTOP\n").getBytes()), 13);
+        assertFalse(tail.contains("private"));
+        assertTrue(tail.endsWith("STOP\n"));
+        assertEquals("STOP", Report.logTail(new ByteArrayInputStream("STOP".getBytes()), 4));
+    }
+
     private static Map<String, byte[]> unzip(byte[] zip) throws Exception {
         Map<String, byte[]> out = new LinkedHashMap<>();
         try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zip))) {
