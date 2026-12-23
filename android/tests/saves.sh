@@ -6,6 +6,8 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/../.."
 if [[ $(uname -s) == Darwin && ! ${JAVA_HOME-} ]]; then JAVA_HOME=${JAVA_HOME_21:-$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home}; fi
 : "${JAVA_HOME:?}"
+# The builder has no locale, and then Java on Linux only takes ASCII file names. Android always uses UTF-8 for them, and so does a Mac.
+[[ $(uname -s) == Darwin ]] || export LC_ALL=C.UTF-8
 out=build/saves-tests
 rm -rf "$out"
 mkdir -p "$out"
