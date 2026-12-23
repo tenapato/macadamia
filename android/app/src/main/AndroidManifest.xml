@@ -56,6 +56,18 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode" />
 
+        <activity
+            android:name=".ReportActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode" />
+        <!-- hands the one report that the player shares to the app they picked -->
+        <provider
+            android:name=".ReportFiles"
+            android:authorities="io.github.tenapato.macadamia.reports"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service android:name=".Importer" android:exported="false" android:foregroundServiceType="dataSync" />
 
         <!-- The game (or the checks) in its own process: closing it frees all of its memory and the next start is clean.

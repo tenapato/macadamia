@@ -6,6 +6,8 @@
 #include "common/assert_scope.h"
 #include "common/logging/log.h"
 
+extern "C" __attribute__((weak)) void sotc_drain_log(void);  // main.cpp
+
 thread_local bool Common::g_assert_throws = false;
 
 void assert_fail_impl() {
@@ -14,6 +16,7 @@ void assert_fail_impl() {
     }
     std::fflush(stdout);
     std::fputs("STOP: GPU library assertion failed (see GPU log above)\n", stderr);
+    if (sotc_drain_log) sotc_drain_log();
     std::_Exit(23);
 }
 

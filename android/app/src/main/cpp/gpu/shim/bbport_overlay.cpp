@@ -17,6 +17,7 @@
 #include <filesystem>
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <jni.h>
 #endif
 #include <fstream>
 #include <functional>
@@ -2413,6 +2414,28 @@ void SetDrawerOpen(bool value) {
                          : SotcUi::T("Menu rápido fechado", "Quick menu closed"));
 }
 
+// macadamia: "Report a problem": the picture must show the game, not this menu. So the drawer goes at once, and the activity is asked
+// (GameActivity.reportProblem) after a few pictures without it. Counted by Render, on the present thread.
+std::atomic<int> report_in{0};
+
+void AskForReport() {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = env ? static_cast<jobject>(SDL_GetAndroidActivity()) : nullptr;
+    if (!activity) {
+        return;
+    }
+    jclass type = env->GetObjectClass(activity);
+    if (jmethodID method = env->GetMethodID(type, "reportProblem", "()V")) {
+        env->CallVoidMethod(activity, method);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+    env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+}
+
 // sotc: the drawer's rows: the settings that apply at once (the full menu has all of them).
 void BuildDrawerRows() {
     drawer_rows.clear();
@@ -2466,6 +2489,15 @@ void BuildDrawerRows() {
     // Help row: opens the help panel with FAQ and GitHub link
     drawer_rows.push_back(
         {L("Ajuda", "Help"), {L("Abrir", "Open")}, [] { return 0; }, [](int) { drawer_help_open = true; }, false, true});
+    drawer_rows.push_back({L("Relatar um problema", "Report a problem"),
+                           {L("Salvar um relatório", "Save a report")},
+                           [] { return 0; },
+                           [](int) {
+                               SetDrawerOpen(false);
+                               drawer_anim.store(0.0f, std::memory_order_relaxed);
+                               report_in.store(5, std::memory_order_relaxed);
+                           },
+                           true});
     // sotc: the sections, as the Daedalus side menu.
     drawer_rows[0].section = L("VÍDEO E DESEMPENHO", "VIDEO AND PERFORMANCE");
     drawer_rows[7].section = L("CONTROLES", "CONTROLS");
@@ -4040,6 +4072,9 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent, b
         std::scoped_lock lock{imgui_mutex};
         toast_text = FpsModeName(fps_mode);
         toast_until_ms.store(NowMs() + 2500, std::memory_order_relaxed);
+    }
+    if (report_in.load(std::memory_order_relaxed) > 0 && report_in.fetch_sub(1, std::memory_order_relaxed) == 1) {
+        AskForReport();
     }
     if (!Visible()) {
         return;

@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 package io.github.tenapato.macadamia;
 
+import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.system.Os;
 import android.util.Log;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.view.WindowManager;
 
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +28,9 @@ import java.util.Map;
  */
 public class GameActivity extends SDLActivity {
     static final String TAG = "Macadamia";
+
+    private long started;
+    private boolean reporting;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,6 +59,7 @@ public class GameActivity extends SDLActivity {
         } catch (Exception e) {
             Log.e(TAG, "cannot set the native environment", e);
         }
+        started = System.currentTimeMillis();
         MemWatch.start(this);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -59,6 +71,50 @@ public class GameActivity extends SDLActivity {
         // The game cannot be restarted inside the same process (guest state, FEX, Vulkan): end
         // the ":game" process so the next JOGAR starts clean.
         if (isFinishing()) System.exit(0);
+    }
+
+    /**
+     * "Report a problem" in the in-game menu, once the menu is off the screen (bbport_overlay.cpp, on its own thread): takes the picture and opens the
+     * report over the game. PixelCopy reads the buffer that was last given to the screen, whoever drew it: a view's draw() would give black here.
+     */
+    @SuppressWarnings("unused")
+    void reportProblem() {
+        runOnUiThread(() -> {
+            SurfaceView from = mSurface;
+            if (reporting || from == null || isFinishing()) return;
+            reporting = true;
+            File to = ReportActivity.picture(this);
+            //noinspection ResultOfMethodCallIgnored
+            to.delete();   // never the picture of an earlier report
+            try {
+                Bitmap picture = Bitmap.createBitmap(from.getWidth(), from.getHeight(), Bitmap.Config.ARGB_8888);
+                PixelCopy.request(from, picture, result -> new Thread(() -> {
+                    if (result == PixelCopy.SUCCESS) save(picture, to);
+                    else Log.w(TAG, "no picture for the report: PixelCopy error " + result);
+                    runOnUiThread(this::openReport);
+                }, "report picture").start(), new Handler(Looper.getMainLooper()));
+            } catch (IllegalArgumentException e) {   // the surface is gone or has no size
+                Log.w(TAG, "no picture for the report", e);
+                openReport();
+            }
+        });
+    }
+
+    private static void save(Bitmap picture, File to) {
+        //noinspection ResultOfMethodCallIgnored
+        to.getParentFile().mkdirs();
+        try (OutputStream out = new FileOutputStream(to)) {
+            picture.compress(Bitmap.CompressFormat.PNG, 100, out);
+        } catch (IOException e) {
+            Log.w(TAG, "no picture for the report", e);
+            //noinspection ResultOfMethodCallIgnored
+            to.delete();
+        }
+    }
+
+    private void openReport() {
+        reporting = false;
+        startActivity(ReportActivity.intent(this, getIntent().getStringExtra(ReportActivity.GAME), started, null));
     }
 
     @Override

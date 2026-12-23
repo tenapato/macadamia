@@ -27,6 +27,7 @@ public class GamePageActivity extends BaseActivity {
     private Settings settings;
     private Library.Game game;
     private Button play;
+    private LinearLayout report;
     private GameSaves saves;
 
     @Override
@@ -47,6 +48,7 @@ public class GamePageActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (report != null) ReportOffer.show(this, report, game.id, about());   // back from the game, or it stopped
         if (saves != null) saves.refresh();   // the game may have saved
     }
 
@@ -107,6 +109,8 @@ public class GamePageActivity extends BaseActivity {
         remove.setTextColor(colors.error);
         row.addView(remove);
         page.addView(row);
+        report = column();
+        page.addView(report);
         if (game.supported()) {
             saves = new GameSaves(this, game);
             page.addView(saves.view());
@@ -133,6 +137,11 @@ public class GamePageActivity extends BaseActivity {
                 }
             });
         }, "art").start();
+    }
+
+    /** The game in one line, for a report. */
+    private String about() {
+        return game.title + ", " + game.id + (game.version.isEmpty() ? "" : ", version " + game.version);
     }
 
     private void remove() {
@@ -189,7 +198,7 @@ public class GamePageActivity extends BaseActivity {
                 }
                 if (isDestroyed() || savesBusy()) return;
                 Library.notePlayed(this, game);
-                startActivity(new Intent(this, GameActivity.class).putExtra("game", game.dir.getPath())
+                startActivity(new Intent(this, GameActivity.class).putExtra("game", game.dir.getPath()).putExtra(ReportActivity.GAME, about())
                         .putExtra("prepared", Library.preparedDir(this, game).getPath()));
             });
         }, "prepare").start();
