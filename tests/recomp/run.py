@@ -23,6 +23,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+import x86_rules  # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument('--recomp', type=Path, default=ROOT / 'build/compiler/macadamia-recomp')
 ap.add_argument('--work', type=Path, default=ROOT / 'build/recomp-tests')
@@ -258,7 +261,7 @@ def setup_phone():
     d = build_phone_host()
     shell(f'mkdir -p {THERE}/images {THERE}/out')
     run(['adb', 'push', '--sync', PHONE_TOOL / 'macadamia-recomp', PHONE_TOOL / 'bundle', d / 'host-android', d / 'libmacadamia_cpu.so', W / 'alpha', W / 'beta', W / 'bench',
-         *(W / f for f in ('alpha.elf', 'beta.elf', 'bench.elf', 'nutKit.prx', 'shapes.prx')), THERE])
+         *(W / f for f in ('alpha.elf', 'beta.elf', 'bench.elf', 'nutKit.prx', 'shapes.prx')), *(W / (p + e) for p in x86_rules.PROGRAMS for e in ('', '.elf')), THERE])
     shell(f'chmod 755 {THERE}/macadamia-recomp {THERE}/host-android')
     info = shell('getprop ro.product.model; getprop ro.soc.model; getprop ro.build.version.release; uname -r; getconf PAGE_SIZE').stdout.split('\n')
     print('phone:', ', '.join(x for x in info if x))
@@ -271,8 +274,8 @@ def phone_library(program, tag, *options):
     return lib
 
 
-def phone_run(program, lib):
-    return shell(f'cd {THERE} && LD_LIBRARY_PATH={THERE} ./host-android {program}/image.bin {lib}', ok=False, timeout=60)
+def phone_run(program, lib, cores=''):
+    return shell(f'cd {THERE} && LD_LIBRARY_PATH={THERE} {"taskset " + cores if cores else ""} ./host-android {program}/image.bin {lib}', ok=False, timeout=60)
 
 
 def check_phone(program, tag, *options, unordered=False):
@@ -309,7 +312,7 @@ def main():
         (TOOLS / 'clang').unlink()
         (TOOLS / 'clang').write_text(f'#!/bin/sh\nexec {LLVM}/clang -nostdlibinc "$@"\n')
         (TOOLS / 'clang').chmod(0o755)
-    sources = ['bench.c', 'alpha.c', 'beta_main.c', 'beta_kit.c', 'beta_kit_asm.S', 'beta_shapes.c']
+    sources = ['bench.c', 'alpha.c', 'beta_main.c', 'beta_kit.c', 'beta_kit_asm.S', 'beta_shapes.c', *(p + '.c' for p in x86_rules.PROGRAMS)]
     parallel([(host, a) for a in ('arm64', 'x86_64')[:1 if args.no_reference else 2]] + [(compile_c, s) for s in sources])
     link('alpha.elf', 'alpha.c')
     link('bench.elf', 'bench.c')
@@ -319,10 +322,14 @@ def main():
     image('alpha', 0, 'alpha.elf')
     image('bench', 0, 'bench.elf')
     image('beta', 0x230000, 'beta.elf', 'shapes.prx', 'nutKit.prx')
+    for p in x86_rules.PROGRAMS:
+        link(p + '.elf', p + '.c')
+        image(p, 0, p + '.elf')
     parallel([(reference, p) for p in ('alpha', 'beta')])
     if args.export:
         export(args.export.resolve())
         return 0
+    rules = x86_rules.Rules(sys.modules[__name__], not args.no_reference)
 
     tests = [
         ('alpha: plain ELF', check_program, 'alpha', 'elf', dict(elf=True)),
@@ -360,6 +367,9 @@ def main():
         return failed
 
     failed = report(parallel([(one, t) for t in tests]))
+    if not args.no_reference:
+        print('x86-64 reference:', x86_rules.reference_machine())
+    failed += report([one(t) for t in rules.tests()])   # one at a time: threads that race need cores of their own
     if args.device:
         setup_phone()
         failed += report([one(t) for t in [
@@ -369,6 +379,7 @@ def main():
             ('phone, beta -O2', check_phone, 'beta', 'o2', '--resume-entries', '-O2', {}),
             ('phone, beta, compiler ordering only', check_phone, 'beta', 'mono', '--resume-entries', '--tso=mono', dict(unordered=True)),
             ('phone, beta, strictest ordering', check_phone, 'beta', 'strict', '--resume-entries', '--tso=paranoid', {}),
+            *rules.tests('phone, '),
         ]])
     if args.bench:
         bench('this computer', recompile, local_run)
