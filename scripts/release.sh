@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Makes a release: the app (APK), and the recompiler alone for Android (zip).
-#   scripts/release.sh             build, pack, and test the packed files on the computer and the connected phone
-#   scripts/release.sh --publish   the same, then tag the commit and create the GitHub release
+# Merging a new version into main does all of this without you (.github/workflows/release.yml, CONTRIBUTING.md). By hand, on the Mac:
+#   scripts/release.sh               build, pack, and test the packed files on the computer and the connected phone
+#   scripts/release.sh --no-device   the same without the phone; the release notes then say so
+#   scripts/release.sh --publish     also create the GitHub release and its tag (add --no-device when there is no phone)
+#   scripts/release.sh --ci          what the workflow runs: --no-device, and scripts/publish.sh signs the APK later, on another machine
 # The version is in the file VERSION; the notes are that version's section of CHANGELOG.md.
 # Publishing needs a clean main that is already pushed. Needs build/compiler to be configured (README.md).
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
-publish=0
-case ${1-} in --publish) publish=1 ;; '') ;; *) sed -n '3,7p' "$0"; exit 2 ;; esac
+publish=0 device=1 ci=0
+for option; do
+    case $option in
+        --publish) publish=1 ;;
+        --no-device) device=0 ;;
+        --ci) ci=1 device=0 ;;
+        *) sed -n '3,10p' "$0"; exit 2 ;;
+    esac
+done
 die() { echo "release: $*" >&2; exit 1; }
+((!(publish && ci))) || die "--ci does not publish: scripts/publish.sh does"
 
 version=$(<VERSION)
 tag=v$version
@@ -28,12 +39,11 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out/check"
-awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > "$out/notes.md"
-grep -q '[^[:space:]]' "$out/notes.md" || die "CHANGELOG.md has no section for $version"
+scripts/version.sh notes > "$out/notes.md"
 
 cmake --build build/compiler
 android/build.sh   # the app, and the Android recompiler inside it
-build/compiler/macadamia-recomp --version | grep -qF "recompiler $version" || die "the build does not say it is version $version"
+[[ $(build/compiler/macadamia-recomp --version) == *"recompiler $version"* ]] || die "the build does not say it is version $version"
 
 # Everything linked into the program or copied next to it, with its licence.
 p=$out/$name
@@ -64,21 +74,28 @@ Commit: $commit
 TXT
 apk=macadamia-$version.apk
 cp android/app/build/outputs/apk/release/app-release.apk "$out/$apk"
-"${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/35.0.0/apksigner" verify --print-certs "$out/$apk" | grep -q "CN=Macadamia" || die "the APK is not signed with the release key"
-(cd "$out" && zip -qrX "$name.zip" "$name" && shasum -a 256 "$apk" "$name.zip" > SHA256SUMS && unzip -q "$name.zip" -d check)
+(cd "$out" && zip -qrX "$name.zip" "$name" && unzip -q "$name.zip" -d check)
+scripts/check-paths.py "$out/$apk" "$out/$name.zip"
 
-# The phone runs the released files: the unpacked zip, and the APK.
 cmake -S android/tests -B build/app-tests -G Ninja > /dev/null
 cmake --build build/app-tests > /dev/null
 build/app-tests/sotc_tests
-python3 -u tests/recomp/run.py --device --phone-tool "$out/check/$name" | tee "$out/tests.txt"
-android/check.sh "$out/$apk" | tee -a "$out/tests.txt"
-
-if ((publish)); then
-    git tag -a "$tag" -m "Macadamia $version" "$commit"
-    git push -q origin "refs/tags/$tag"
-    gh release create "$tag" --verify-tag --prerelease --title "Macadamia $version" --notes-file "$out/notes.md" "$out/$apk" "$out/$name.zip" "$out/SHA256SUMS"
+if ((device)); then
+    # The phone runs the released files: the unpacked zip, and the APK.
+    python3 -u tests/recomp/run.py --device --phone-tool "$out/check/$name" | tee "$out/tests.txt"
+    android/check.sh "$out/$apk" | tee -a "$out/tests.txt"
+    tested="The recompiler's tests and the app's own checks passed on a device ($(sed -n 's/^phone: \([^,]*\),.*/\1/p' "$out/tests.txt"))."
 else
+    python3 -u tests/recomp/run.py | tee "$out/tests.txt"
+    tested="The recompiler's tests passed on a computer. **This build was not tested on a device before its release.**"
+fi
+printf '\n**Tests**\n\n%s\n' "$tested" >> "$out/notes.md"
+
+((!ci)) || { ls -l "$out"; exit 0; }
+if ((publish)); then
+    scripts/publish.sh "$out"
+else
+    scripts/publish.sh --dry-run "$out"
     ls -l "$out"
-    echo "Not published. Commit, push main, then: scripts/release.sh --publish"
+    echo "To release it: merge it into main (CONTRIBUTING.md)."
 fi

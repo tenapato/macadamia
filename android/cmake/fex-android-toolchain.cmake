@@ -53,7 +53,12 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # FEX is linked into libmain.so, which uses the shared NDK libc++. The prelude adds what the NDK
 # libc++ lacks (std::atomic_ref).
 get_filename_component(_compat "${CMAKE_CURRENT_LIST_DIR}/fex-bionic-compat" ABSOLUTE)
-set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++ -include \"${_compat}/atomic_ref_polyfill.h\"")
+# macadamia: no folders of the building computer in the binary (see app/src/main/cpp/CMakeLists.txt).
+get_filename_component(_repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(_paths "\"-ffile-prefix-map=${_repo}/=\" \"-ffile-prefix-map=${_ndk}/=ndk/\"")
+set(CMAKE_C_FLAGS_INIT "${_paths}")
+set(CMAKE_ASM_FLAGS_INIT "${_paths}")
+set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++ -include \"${_compat}/atomic_ref_polyfill.h\" ${_paths}")
 
 set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)

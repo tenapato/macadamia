@@ -1,12 +1,26 @@
 # Changelog
 
-Newest first. Each section is also the text of that version's GitHub release.
+Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
-## 0.6.0
+## 0.7.0
 
 - The library now shows artwork for the selected game above a row of covers. Tap a cover to preview it and again to open it, or use the D-pad and A.
 - Choose **Mint** (the default) or **Amber** under **Settings → Interface color**. Macadamia remembers your choice.
 - New Macadamia wordmark and launcher icon, including a monochrome icon for themed launchers.
+
+## 0.6.1
+
+**Cleaner files, for when the project is public.** Nothing changes in how games run.
+
+- The app no longer contains folder names of the computer that built it. A release is refused if one comes back.
+- Licences in Settings: added the missing ones of SoftFloat, AMD FSR, SDL's colour conversion and some parts of shadPS4. The credits now name Mesa and ps4-pkg-tools.
+
+## 0.5.1
+
+- A little faster (1-2 % in front of the Shrine): the graphics chip now waits only where the game itself asks for it. Before, it waited whenever two jobs shared a block of memory. That halves the renderer's waits, from about 620 to 310 per frame. (PAT-120)
+- The app uses [Macadamia Turnip 1.0.0](https://github.com/tenapato/macadamia-turnip), its graphics driver, which now has its own open-source repository. The driver itself has not changed.
+
+**Known problem:** after "Quit Game", the title menu does not offer to continue your game. Choosing "New Game" there may overwrite your progress. Close the app and start it again instead: it loads your save by itself.
 
 ## 0.5.0
 

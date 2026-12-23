@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Recompiler tests on an Apple Silicon Mac: synthetic PS4 programs, original x86-64 code against recompiled ARM64 code.
+"""Recompiler tests on an Apple Silicon Mac or x86-64 Linux: synthetic PS4 programs, original x86-64 code against recompiled ARM64 code.
 
     tests/recomp/run.py [--recomp build/compiler/macadamia-recomp] [--work build/recomp-tests] [--no-reference] [--device] [--bench] [-v]
 
 --device repeats the tests on a phone connected with adb: the phone recompiles the programs itself (compiler/arm64/build-android.sh builds the
 compiler for it) and runs the result. --bench measures speed, on the phone too with --device.
 
-Needs Homebrew's llvm and lld, the Xcode command line tools and Rosetta. No game files are used.
+On a Mac: needs Homebrew's llvm and lld, the Xcode command line tools and Rosetta, which runs the x86-64 code.
+On Linux: needs clang and lld (LLVM_BIN), the AArch64 cross libraries of GCC, and qemu-user-static, which runs the ARM64 code
+(scripts/ci-setup.sh installs them). No game files are used.
 """
 import argparse
 import concurrent.futures as futures
@@ -16,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,11 +37,19 @@ W = args.work.resolve()
 RECOMP = args.recomp.resolve()
 
 
-def brew(name):
+MAC = sys.platform == 'darwin'
+NDK_HOST = 'darwin-x86_64' if MAC else 'linux-x86_64'
+LIFT_BASE = '3a7700000000' if MAC else '2b00000000'   # the recompiler's first choice here (compiler/src/elf_image.h)
+ARM64 = [] if MAC else ['qemu-aarch64-static']   # what runs an ARM64 program here
+
+
+def tools(name):
+    if not MAC:
+        return Path(os.environ.get('LLVM_BIN', '/usr/lib/llvm-23/bin'))
     return Path(subprocess.check_output(['brew', '--prefix', name], text=True).strip()) / 'bin'
 
 
-LLVM, LLD = brew('llvm'), brew('lld')
+LLVM, LLD = tools('llvm'), tools('lld')
 TOOLS = W / 'bin'  # clang and ld.lld in one directory, as --llvm-bin wants them
 CFLAGS = ('--target=x86_64-scei-ps4 -O2 -ffreestanding -fno-builtin -fPIC -fvisibility=hidden -fasynchronous-unwind-tables '
           '-fno-stack-protector -Wall -Wextra -Werror').split()
@@ -65,11 +76,17 @@ def parallel(jobs):
 
 
 def host(arch):
-    run(['xcrun', 'clang++', '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-arch', arch, HERE / 'host/host.cpp', '-o', W / f'host-{arch}'])
+    if MAC:
+        cxx = ['xcrun', 'clang++', '-arch', arch]
+    else:   # (static: qemu then needs no ARM64 system)
+        cxx = [LLVM / 'clang++', '-static', '-pthread', '--target=' + {'arm64': 'aarch64-linux-gnu', 'x86_64': 'x86_64-linux-gnu'}[arch]]
+    run([*cxx, '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror', HERE / 'host/host.cpp', '-o', W / f'host-{arch}'])
 
 
 def compile_c(name):
-    run([LLVM / 'clang', *CFLAGS, '-c', HERE / 'programs' / name, '-o', W / (name + '.o')])
+    # (the app's self-test is the same wherever it is built)
+    base = [] if args.export else [f'-DLIFT_BASE=0x{LIFT_BASE}ull', f'-DQUIET={1 if MAC else 64}']
+    run([LLVM / 'clang', *CFLAGS, *base, '-c', HERE / 'programs' / name, '-o', W / (name + '.o')])
 
 
 def link(out, *objects, shared=False, extra=()):
@@ -103,7 +120,7 @@ REFERENCE = {}
 
 def reference(program):
     if args.no_reference:
-        got, done = values(run([W / 'host-arm64', W / program / 'image.bin', recompile(program, 'plain', '--resume-entries', '--tso=paranoid')]))
+        got, done = values(run([*ARM64, W / 'host-arm64', W / program / 'image.bin', recompile(program, 'plain', '--resume-entries', '--tso=paranoid')]))
     else:
         got, done = values(run([W / 'host-x86_64', W / program / 'image.bin'], timeout=30))
     if not done or not got:
@@ -137,13 +154,13 @@ def judge(program, r, unordered=False):
     return f'{len(REFERENCE[program])} values checked{note}' + (f', {known} with a known difference' if known else '')
 
 
-def mac_run(program, lib):
-    return run([W / 'host-arm64', W / program / 'image.bin', lib], ok=False, timeout=30)
+def local_run(program, lib):
+    return run([*ARM64, W / 'host-arm64', W / program / 'image.bin', lib], ok=False, timeout=30 if MAC else 120)
 
 
 def check_program(program, tag, *options, elf=False, unordered=False):
     lib = recompile(program, tag, *options, elf=elf)
-    text = judge(program, mac_run(program, lib), unordered)
+    text = judge(program, local_run(program, lib), unordered)
     traps = re.search(r'units with bbr_trap \(unsupported ops\): (\d+)', (lib.parent / 'stats.txt').read_text())
     if not traps or int(traps[1]):
         raise Failed('some code was not translated, see ' + str(lib.parent / 'stats.txt'))
@@ -169,7 +186,7 @@ def check_repeat():
 def check_lookalike():
     """alpha holds a number that looks like an image address at the first lift base. Forcing that base must break it (or this test proves nothing);
     the recompiler must avoid it by itself."""
-    bad = differences('alpha', mac_run('alpha', recompile('alpha', 'lookalike', '--base', '3a7700000000')))
+    bad = differences('alpha', local_run('alpha', recompile('alpha', 'lookalike', '--base', LIFT_BASE)))
     if [b.split(':')[0] for b in bad] != ['lookalike']:
         raise Failed(f'expected only "lookalike" to differ at the bad base, got {bad}')
     if 'skipped' not in run([RECOMP, '--elf', W / 'alpha.elf', '--scan', '--no-nice']).stdout:
@@ -198,7 +215,7 @@ def check_core():
 
 
 # ---------------------------------------------------------------- the phone
-NDK = ROOT / 'compiler/.local-deps/android/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64/bin'
+NDK = ROOT / 'compiler/.local-deps/android/ndk/android-ndk-r29/toolchains/llvm/prebuilt' / NDK_HOST / 'bin'
 PHONE_TOOL = args.phone_tool.resolve()
 THERE = '/data/local/tmp/macadamia'
 NDK_CXX = [NDK / 'clang++', '--target=aarch64-linux-android30', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-static-libstdc++']
@@ -288,6 +305,10 @@ def main():
     for name, target in (('clang', LLVM / 'clang'), ('ld.lld', LLD / 'ld.lld')):
         if not (TOOLS / name).exists():
             (TOOLS / name).symlink_to(target)
+    if not MAC:   # clang must not find the computer's own C headers when it builds for Android (a Mac has none in /usr/include)
+        (TOOLS / 'clang').unlink()
+        (TOOLS / 'clang').write_text(f'#!/bin/sh\nexec {LLVM}/clang -nostdlibinc "$@"\n')
+        (TOOLS / 'clang').chmod(0o755)
     sources = ['bench.c', 'alpha.c', 'beta_main.c', 'beta_kit.c', 'beta_kit_asm.S', 'beta_shapes.c']
     parallel([(host, a) for a in ('arm64', 'x86_64')[:1 if args.no_reference else 2]] + [(compile_c, s) for s in sources])
     link('alpha.elf', 'alpha.c')
@@ -323,8 +344,10 @@ def main():
 
     def one(test):
         name, fn, *rest = test
+        start = time.monotonic()
         try:
-            return name, True, fn(*rest[:-1], **rest[-1])
+            text = fn(*rest[:-1], **rest[-1])
+            return name, True, f'{text}, {time.monotonic() - start:.0f} s'
         except (Failed, subprocess.TimeoutExpired) as e:
             return name, False, str(e)
 
@@ -348,7 +371,7 @@ def main():
             ('phone, beta, strictest ordering', check_phone, 'beta', 'strict', '--resume-entries', '--tso=paranoid', {}),
         ]])
     if args.bench:
-        bench('this Mac', recompile, mac_run)
+        bench('this computer', recompile, local_run)
         if args.device:
             bench('the phone', phone_library, phone_run)
     for program in REFERENCE if args.verbose else ():

@@ -79,6 +79,20 @@ public:
     bool IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 size,
                           bool check_read_access = false);
 
+    /// macadamia: SOTC_GUEST_SYNC. The PS4's GPU never orders two draws or dispatches by itself: the
+    /// game waits where one needs the other's result (partial flushes, cache flushes, labels). So two
+    /// of its accesses to the same bytes need a barrier only when the game waited in between; without
+    /// one the console may run them side by side too (each often writes its own part of one large
+    /// buffer). What the renderer does itself (copies, uploads, tiling) is ordered by overlap as before.
+    /// =1 on (default), =0 off: by overlap alone, =2 as =0, and counts ("SOTC GUEST SYNC" lines).
+    static int GuestSyncMode();
+    /// A bind of the game's draw or dispatch: whether it must wait for what was recorded before.
+    bool IsGuestConflict(const VideoCore::Buffer* handle, u64 offset, u64 size, bool is_write);
+    /// The game waited: what it did so far conflicts from now on.
+    void GuestSynced();
+    void ReportGuestSync();
+    bool guest_access{}; ///< AccessBuffer is told about binds of the game's draw or dispatch
+
     void FlushBarriers();
 
     /// sotc: image barriers waiting for FlushBarriers (SOTC_DEPTHFAST_VERIFY compares it).
@@ -99,6 +113,8 @@ private:
         using AccessList = IntervalList<Interval>;
         AccessList read_ranges;
         AccessList write_ranges;
+        AccessList new_reads;  ///< macadamia: by the game since it last waited (GuestSynced)
+        AccessList new_writes;
     };
 public:
     /// sotc: SOTC_CULL_QUEUE: the barrier tracking of another command stream (the cull queue's);

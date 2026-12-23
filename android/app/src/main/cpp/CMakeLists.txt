@@ -8,6 +8,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 get_filename_component(SOTC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
 set(EXT "${SOTC_ROOT}/externals")
 
+# macadamia: __FILE__ (log messages, assertions) gives paths from the top of the repository, not the folders of the computer
+# that builds. FEX is built apart: cmake/fex-android-toolchain.cmake does the same. scripts/check-paths.py checks the result.
+get_filename_component(REPO_ROOT "${SOTC_ROOT}/.." ABSOLUTE)
+add_compile_options("-ffile-prefix-map=${REPO_ROOT}/=" "-ffile-prefix-map=${ANDROID_NDK}/=ndk/")
+
 # SDL3: window/surface, gamepad, audio and the Java <-> native main thread.
 set(SDL_SHARED ON CACHE BOOL "" FORCE)
 set(SDL_STATIC OFF CACHE BOOL "" FORCE)
@@ -80,6 +85,8 @@ add_library(main SHARED
     guest/sotc_guest.h
 )
 
+# (before its first use: a clean build left it off for the library below)
+option(SOTC_LTO "ThinLTO for libmain.so" ON)
 # Standalone preparation library (link_modules only, no GPU/runtime deps)
 add_library(sotc_prepare SHARED
     loader/prepare_jni.cpp
@@ -106,7 +113,6 @@ target_link_libraries(main PRIVATE SDL3::SDL3 adrenotools fexcore
 # loader (inlining across files: the profile is flat), and no PLT for libmain.so's own calls
 # (@plt was ~2% of the draw thread): -fno-semantic-interposition + -Bsymbolic-functions.
 # SOTC_LTO=OFF builds without LTO (faster builds while debugging).
-option(SOTC_LTO "ThinLTO for libmain.so" ON)
 foreach(target main bbgpu sotc_runtime)
     target_compile_options(${target} PRIVATE -O2 -fno-semantic-interposition)
     if(SOTC_LTO)

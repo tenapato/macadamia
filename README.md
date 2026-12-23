@@ -18,7 +18,7 @@ The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The a
 
 The app opens on a library of your games. To add one, tap **Add game** and pick the PKG of your own dump: the app unpacks it into its folder, and you can leave the app while it works. Packages straight from the store are encrypted and cannot be opened. You can also copy an unpacked folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes the games in it, but not your PKG.
 
-`scripts/release.sh` builds, packs and tests a release; `scripts/release.sh --publish` also puts it on GitHub.
+Work happens on `feat/...` branches. Every merge into `main` that changes the app is published by itself as a pre-release. The version marked **Latest** was also tested on a device. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
 ## Build and test the recompiler
 
@@ -66,9 +66,9 @@ This repo never contains games, firmware, keys, recompiled game code, or shader 
 
 The recompiler in `compiler/` is a modified version of the [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89, with fixes from [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY. [docs/PROVENANCE.md](docs/PROVENANCE.md) lists sources, commits and changes.
 
-The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [shadPS4](https://github.com/shadps4-emu/shadPS4).
+The PS4 runtime, renderer and loader in `android/` are a modified version of [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem, which builds on [ShadowOfTheColossus-PC](https://github.com/AjncSystem/ShadowOfTheColossus-PC) and [shadPS4](https://github.com/shadps4-emu/shadPS4).
 
-Also used: [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others
+Also used: [Mesa](https://mesa3d.org) (the graphics driver), [ps4-pkg-tools](https://github.com/xXJSONDeruloXx/ps4-pkg-tools) (opens packages), [FEX](https://github.com/FEX-Emu/FEX), [LLVM](https://llvm.org), [SDL](https://github.com/libsdl-org/SDL), [libadrenotools](https://github.com/bylaws/libadrenotools) and others. The app shows all their licences in its settings.
 
 ## Licence
 

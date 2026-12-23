@@ -1,0 +1,130 @@
+# Pull requests into main: build and test the app, and check that a changed app has a new version with notes.
+# Pushes to main: the same, then sign the app and make the GitHub release, when the version in VERSION has none yet.
+# CONTRIBUTING.md describes the way of working. The Build Hub sets BUILDER_SELF_HOSTED_RUNNER: "true" runs the jobs on its machine,
+# anything else on GitHub's.
+name: release
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  # One release at a time, never cancelled halfway. A newer push to a pull request replaces its running check.
+  group: ${{ github.event_name == 'push' && 'release' || format('check-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ${{ fromJSON(vars.BUILDER_SELF_HOSTED_RUNNER == 'true' && '["self-hosted","linux","x64","github-builder"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: version
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then scripts/version.sh check "origin/$BASE"; else scripts/version.sh main; fi
+      - name: is the signing key set up?
+        if: steps.version.outputs.release == 'true'
+        env:
+          READY: ${{ secrets.MACADAMIA_KEYSTORE_BASE64 != '' && secrets.MACADAMIA_KEYSTORE_PASSWORD != '' }}
+        run: |
+          [[ $READY == true ]] || { echo "::error::The secrets MACADAMIA_KEYSTORE_BASE64 and MACADAMIA_KEYSTORE_PASSWORD are not set: see CONTRIBUTING.md"; exit 1; }
+
+  build:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ${{ fromJSON(vars.BUILDER_SELF_HOSTED_RUNNER == 'true' && '["self-hosted","linux","x64","github-builder"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        # At most 5 threads: some files need 1 to 2 GB of memory to compile, and a runner of the Build Hub has a limit (CONTRIBUTING.md).
+        shell: taskset -c 0-4 bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: the machine
+        run: |
+          nproc; uptime; free -m; df -h .
+          limit=$(cat /sys/fs/cgroup/memory.max 2> /dev/null || echo max)
+          echo "memory limit of this runner: $limit"
+          [[ $limit == max ]] || ((limit >= 8 << 30)) || { echo "::error::This runner may use $((limit >> 20)) MB of memory, and the build needs 8192. Raise Memory per slot in the Build Hub: see CONTRIBUTING.md"; exit 1; }
+      - run: scripts/ci-setup.sh build
+
+      # LLVM for Android takes the longest and hardly ever changes. (Its files hold absolute paths: the workspace is part of the key.)
+      - id: llvm
+        uses: actions/cache/restore@v6
+        with:
+          path: compiler/.local-deps/llvm-android
+          key: llvm-android-${{ github.workspace }}-${{ hashFiles('compiler/arm64/build-android.sh', 'compiler/fetch-ndk.sh') }}
+      - name: LLVM for Android
+        run: |
+          compiler/arm64/build-android.sh --llvm
+          find compiler/.local-deps/llvm-android -name '*.o' -delete
+      - uses: actions/cache/save@v6
+        if: steps.llvm.outputs.cache-hit != 'true'
+        with:
+          path: compiler/.local-deps/llvm-android
+          key: ${{ steps.llvm.outputs.cache-primary-key }}
+
+      - name: recompiler for this computer
+        run: |
+          cmake -S compiler -B build/compiler -G Ninja -DBB_RECOMP_CC="$LLVM_BIN/clang" -DBB_RECOMP_CXX="$LLVM_BIN/clang++" \
+            -DBB_RECOMP_LLVM_DIR="$(realpath "$LLVM_BIN/../lib/cmake/llvm")" -DBB_RECOMP_JOBS="$(nproc)"
+          cmake --build build/compiler
+      - name: build, pack and test
+        run: scripts/release.sh --ci
+      - name: logs
+        if: failure()
+        run: |
+          uptime; free -m; cat /sys/fs/cgroup/memory.{max,events} 2> /dev/null || true
+          tail -n 60 compiler/out/*.log android/pkg-tool/*.log 2> /dev/null || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macadamia-not-signed-for-release
+          path: |
+            build/release/v*/*.apk
+            build/release/v*/*.zip
+            build/release/v*/notes.md
+            build/release/v*/tests.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  # A machine of its own: nothing that was downloaded or built above runs where the signing key is.
+  publish:
+    needs: [version, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
+    runs-on: ${{ fromJSON(vars.BUILDER_SELF_HOSTED_RUNNER == 'true' && '["self-hosted","linux","x64","github-builder"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: scripts/ci-setup.sh publish
+      - uses: actions/download-artifact@v8
+        with:
+          name: macadamia-not-signed-for-release
+          path: build/release
+      - name: sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE: ${{ secrets.MACADAMIA_KEYSTORE_BASE64 }}
+          MACADAMIA_KEYSTORE_PASSWORD: ${{ secrets.MACADAMIA_KEYSTORE_PASSWORD }}
+        run: |
+          export MACADAMIA_KEYSTORE_FILE=$RUNNER_TEMP/macadamia.jks   # (the runner empties this folder after the job)
+          (umask 077; base64 -d <<< "$KEYSTORE" > "$MACADAMIA_KEYSTORE_FILE")
+          unset KEYSTORE
+          scripts/publish.sh "$(dirname "$(find build/release -name '*.apk')")"
