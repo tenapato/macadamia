@@ -461,7 +461,35 @@ Liverpool::BackOp& Liverpool::BackAlloc() {
     dirty_list.clear();
     op.cb_extent = last_cb_extent;
     op.db_extent = last_db_extent;
+    op.guest_sync = guest_sync; // macadamia
     return op;
+}
+
+void Liverpool::NoteGuestPacket(const PM4Header* header, u32 queue) {
+    // Work of another queue is not ordered with this one's except by labels: always a wait.
+    bool wait = queue != guest_queue;
+    guest_queue = queue;
+    switch (header->type3.opcode.Value()) {
+    case PM4ItOpcode::EventWrite: {
+        const auto type = reinterpret_cast<const PM4CmdEventWrite*>(header)->event_type.Value();
+        wait |= type != EventType::PixelPipeStatDump && type != EventType::PixelPipeStatControl && type != EventType::PixelPipeStatReset;
+        break;
+    }
+    case PM4ItOpcode::AcquireMem:
+    case PM4ItOpcode::ReleaseMem:
+    case PM4ItOpcode::EventWriteEop:
+    case PM4ItOpcode::EventWriteEos:
+    case PM4ItOpcode::WaitRegMem:
+    case PM4ItOpcode::MemSemaphore:
+    case PM4ItOpcode::Rewind:
+    case PM4ItOpcode::PfpSyncMe:
+    case PM4ItOpcode::StrmoutBufferUpdate:
+        wait = true;
+        break;
+    default:
+        break;
+    }
+    guest_sync += wait;
 }
 
 void Liverpool::BackPublish(bool writes_memory) {
@@ -716,6 +744,9 @@ void Liverpool::ExecuteBackOp(BackOp& op) {
         Vulkan::DrawPhase::AddOpPrefix(Vulkan::DrawPhase::Now() - phase_t0, changed_chunks,
                                        changed_dwords, op.kind == BackOp::Kind::Draw ? 0 : 1);
     }
+    if (op.kind != BackOp::Kind::Func && rasterizer) {
+        rasterizer->GuestSync(op.guest_sync); // macadamia
+    }
     switch (op.kind) {
     case BackOp::Kind::Func:
         op.func();
@@ -902,6 +933,7 @@ void Liverpool::HashStatsReport(std::string& out, double seconds) {
 
 void Liverpool::SubmitDraw(bool is_indexed, u32 index_offset) {
     if (!back_threaded) {
+        rasterizer->GuestSync(guest_sync); // macadamia
         rasterizer->Draw(is_indexed, index_offset);
         return;
     }
@@ -930,6 +962,7 @@ void Liverpool::SubmitDrawIndirect(bool is_indexed, VAddr address, u32 offset, u
                                    u32 max_count, VAddr count_address, u16 vertex_sgpr_offset,
                                    u16 instance_sgpr_offset) {
     if (!back_threaded) {
+        rasterizer->GuestSync(guest_sync); // macadamia
         rasterizer->DrawIndirect(is_indexed, address, offset, stride, max_count, count_address,
                                  vertex_sgpr_offset, instance_sgpr_offset);
         return;
@@ -964,6 +997,7 @@ void Liverpool::SubmitDrawIndirect(bool is_indexed, VAddr address, u32 offset, u
 
 void Liverpool::SubmitDispatch(bool indirect, VAddr address, u32 offset, u32 size) {
     if (!back_threaded) {
+        rasterizer->GuestSync(guest_sync); // macadamia
         if (indirect) {
             rasterizer->DispatchIndirect(address, offset, size);
         } else {
@@ -1463,6 +1497,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
             if (SotcOps::kOn) [[unlikely]] { // sotc: SOTC_OP_STATS=1
                 SotcOps::CpPacket(static_cast<u32>(opcode), count + 1, false);
             }
+            NoteGuestPacket(header, 0); // macadamia
             switch (opcode) {
             case PM4ItOpcode::Nop: {
                 const auto* nop = reinterpret_cast<const PM4CmdNop*>(header);
@@ -2379,6 +2414,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         if (SotcOps::kOn) [[unlikely]] { // sotc: SOTC_OP_STATS=1
             SotcOps::CpPacket(static_cast<u32>(opcode), header->type3.NumWords() + 1, true);
         }
+        NoteGuestPacket(header, vqid + 1); // macadamia
 
         const auto* it_body = reinterpret_cast<const u32*>(header) + 1;
         switch (opcode) {

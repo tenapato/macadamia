@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include "video_core/sotc_stats.h"
 #include <algorithm>
 #include "common/alignment.h"
@@ -117,6 +120,9 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
 }
 
 void Runtime::TickFrame() {
+    if (GuestSyncMode() == 2) { // macadamia
+        ReportGuestSync();
+    }
     staging_pool.TickFrame();
 }
 
@@ -776,7 +782,74 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
     if (check_read_access && !has_access) {
         has_access |= resource->read_ranges.Overlaps(offset, offset + size);
     }
+    if (!has_access) { // macadamia
+        has_access = resource->new_writes.Overlaps(offset, offset + size) ||
+                     (check_read_access && resource->new_reads.Overlaps(offset, offset + size));
+    }
     return has_access;
+}
+
+int Runtime::GuestSyncMode() {
+    static const int mode = [] {
+        const char* v = std::getenv("SOTC_GUEST_SYNC");
+        return v ? std::atoi(v) : 1;
+    }();
+    return mode;
+}
+
+static struct {
+    u64 syncs = 0, conflicts = 0, avoided = 0, barriers = 0, with_images = 0;
+} guest_sync_stats;
+
+bool Runtime::IsGuestConflict(const VideoCore::Buffer* handle, u64 offset, u64 size, bool is_write) {
+    if (!GuestSyncMode()) {
+        return IsBufferAccessed(handle, offset, size, is_write);
+    }
+    MakeCurrent(handle);
+    if (resource->write_ranges.Overlaps(offset, offset + size) ||
+        (is_write && resource->read_ranges.Overlaps(offset, offset + size))) {
+        ++guest_sync_stats.conflicts;
+        return true;
+    }
+    if (GuestSyncMode() == 2 && (resource->new_writes.Overlaps(offset, offset + size) ||
+                                 (is_write && resource->new_reads.Overlaps(offset, offset + size)))) {
+        ++guest_sync_stats.avoided;
+        return true;
+    }
+    return false;
+}
+
+void Runtime::GuestSynced() {
+    ++guest_sync_stats.syncs;
+    for (std::size_t i = 0; i < active_resources; ++i) {
+        auto& r = resources[i];
+        for (const auto& range : r.new_reads) {
+            r.read_ranges.AddUnion(range);
+        }
+        for (const auto& range : r.new_writes) {
+            r.write_ranges.AddUnion(range);
+        }
+        r.new_reads.Clear();
+        r.new_writes.Clear();
+    }
+    ++access_epoch; // an access made again from here on is a new one
+}
+
+void Runtime::ReportGuestSync() {
+    static auto last = std::chrono::steady_clock::now();
+    static u32 frames = 0;
+    ++frames;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last > std::chrono::seconds(5)) {
+        const auto& s = guest_sync_stats;
+        std::fprintf(stderr,
+                     "SOTC GUEST SYNC per frame: %.0f waits of the game; binds in conflict %.0f, in conflict only without a wait %.0f; "
+                     "%.0f barriers, %.0f of them with images\n",
+                     double(s.syncs) / frames, double(s.conflicts) / frames, double(s.avoided) / frames, double(s.barriers) / frames, double(s.with_images) / frames);
+        guest_sync_stats = {};
+        frames = 0;
+        last = now;
+    }
 }
 
 void Runtime::SwapBarrierState(BarrierState& state) {
@@ -795,6 +868,8 @@ void Runtime::ResetBarrierState() {
     for (std::size_t i = 0; i < active_resources; ++i) {
         resources[i].read_ranges.Clear();
         resources[i].write_ranges.Clear();
+        resources[i].new_reads.Clear();
+        resources[i].new_writes.Clear();
         resources[i].handle = nullptr;
     }
     active_resources = 0;
@@ -853,6 +928,17 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
         vk::AccessFlagBits2::eDepthStencilAttachmentWrite | vk::AccessFlagBits2::eTransferWrite |
         vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eTransformFeedbackWriteEXT;
 
+    if (guest_access && GuestSyncMode()) { // macadamia
+        if (src_access & WRITE_MASK) {
+            resource->new_writes.AddUnion(range);
+        }
+        if (src_access & READ_MASK) {
+            resource->new_reads.AddUnion(range);
+        }
+        memory_barrier.srcStageMask |= src_stage;
+        memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
+        return;
+    }
     if (src_access & WRITE_MASK) {
         if (access_union) {
             resource->write_ranges.AddUnion(range);
@@ -892,6 +978,8 @@ void Runtime::FlushBarriers() {
     scheduler.EndRendering();
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.pipelineBarrier2(dep_info);
+    ++guest_sync_stats.barriers;
+    guest_sync_stats.with_images += dep_info.imageMemoryBarrierCount != 0;
 
     memory_barrier.srcStageMask = vk::PipelineStageFlagBits2::eNone;
     memory_barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
@@ -900,6 +988,8 @@ void Runtime::FlushBarriers() {
     for (std::size_t i = 0; i < active_resources; ++i) {
         resources[i].read_ranges.Clear();
         resources[i].write_ranges.Clear();
+        resources[i].new_reads.Clear();
+        resources[i].new_writes.Clear();
         resources[i].handle = nullptr;
     }
     if (!access_reuse) {
