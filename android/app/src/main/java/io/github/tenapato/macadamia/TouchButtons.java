@@ -40,7 +40,7 @@ final class TouchButtons {
     static void setMode(File file, int mode) throws IOException {
         StringBuilder text = new StringBuilder("mode " + mode + "\n");
         for (String line : read(file).split("\n")) {
-            if (!line.isBlank() && !line.trim().startsWith("mode")) text.append(line).append('\n');
+            if (!line.trim().isEmpty() && !line.trim().startsWith("mode")) text.append(line).append('\n');
         }
         File part = new File(file.getPath() + ".part");   // the game may read it at the same time
         Files.write(part.toPath(), text.toString().getBytes(StandardCharsets.UTF_8));
