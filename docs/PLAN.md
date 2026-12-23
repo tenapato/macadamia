@@ -16,6 +16,8 @@ The app exists (`android/`): it builds on a Mac from SotC-Android's runtime and 
 
 **The game (2026-12-22, version 0.3.0).** C1 is done: all 59,721 functions of SotC EU 1.00 translate (4.0 million instructions, no unsupported one); the whole game compiles in 1 minute on the Mac and 5 on the Thor, and two lift bases give the same library byte for byte. With the JIT the game starts, plays its intro and reaches gameplay in front of the Shrine, with our own Turnip build (`android/build-turnip.sh`), whose barycentrics work on the Adreno 740.
 
+The engine option `nointro`, which `tools/bench-game.sh` uses, starts the game there without its saves: the game does not look for any, so Continue is missing after Quit Game (PAT-153). Test saves without it.
+
 Frame rate there, camera still, 16 GB Thor (`tools/bench-game.sh`, last 8-10 s of a run, one run each):
 
 | | FPS |
