@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 256" fill="#fff0d8" fill-rule="evenodd">
+  <title>Macadamia</title>
+  <g id="symbol"><path fill="#ffedc8" d="M28 135A101 101 0 1 1 228 135L178 85 128 135 78 85Z"/><path fill="#ffb55b" d="M12 134L48 170 78 140 128 190 178 140 208 170 244 134A117 117 0 0 1 12 134Z"/></g>
+  <g id="wordmark" transform="translate(290 88) scale(3.35)">
+    <path transform="translate(0)" d="M0 32V11C0-1 14-4 19.5 3 26-4 39-1 39 11V32H30V12C30 7 24 7 24 12V32H15V12C15 7 9 7 9 12V32Z"/>
+    <path transform="translate(42)" d="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/>
+    <path transform="translate(75)" d="M29 8 21 12C18 5 9 7 9 16S18 27 21 20L29 24C22 39 0 33 0 16S22-7 29 8Z"/>
+    <path transform="translate(107)" d="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/>
+    <path transform="translate(140)" d="M21 3V-10H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/>
+    <path transform="translate(173)" d="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/>
+    <path transform="translate(206)" d="M0 32V11C0-1 14-4 19.5 3 26-4 39-1 39 11V32H30V12C30 7 24 7 24 12V32H15V12C15 7 9 7 9 12V32Z"/>
+    <path transform="translate(248)" d="M0 0H10V32H0ZM0-8a5 5 0 1 0 10 0 5 5 0 1 0-10 0"/>
+    <path transform="translate(261)" d="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/>
+  </g>
+</svg>
