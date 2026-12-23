@@ -2,6 +2,13 @@
 
 Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
+## 0.6.1
+
+**Cleaner files, for when the project is public.** Nothing changes in how games run.
+
+- The app no longer contains folder names of the computer that built it. A release is refused if one comes back.
+- Licences in Settings: added the missing ones of SoftFloat, AMD FSR, SDL's colour conversion and some parts of shadPS4. The credits now name Mesa and ps4-pkg-tools.
+
 ## 0.5.0
 
 **Add games from inside the app, and a little more speed.**
