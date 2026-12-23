@@ -123,7 +123,7 @@ Compile resources: `--plan-only` prints the plan; the shard and worker counts fo
 x86 keeps the order of a thread's stores and of its loads (TSO); ARM does not, and LLVM treats plain loads and stores as free of data races,
 so it may hoist, forward, reorder or drop them. The level says how guest memory accesses are lowered, per function:
 
-| level | operands that are not RSP-based, 1/2/4/8 bytes | RSP-based operands, push/pop, x87 and vector element accesses | 16-byte vectors | `rep movs/stos` |
+| level | operands that are not RSP-based, 1/2/4/8 bytes (x87 too) | RSP-based operands, push/pop, 10-byte x87 and vector element accesses | 16-byte vectors | `rep movs/stos` |
 |---|---|---|---|---|
 | `off` | plain `ldr`/`str` | plain | plain | plain |
 | `mono` | monotonic atomics: still `ldr`/`str`, kept and kept in order by the compiler | plain | plain | plain |
@@ -164,6 +164,56 @@ so it may hoist, forward, reorder or drop them. The level says how guest memory 
   barriers); `libbbaot.json` of a build that is not `off` everywhere gets `tso`, `tso_ranges_sha256`, `tso_unaligned`, `target_features`.
 - Tests: `bb-recomp-asmtest --tso=<level>` and `bb-recomp-difftest --tso=<level>` run the same tests through that level's lowering on the
   x86-64 host (values, not ordering: x86 hardware is TSO).
+
+### What x86 promises and a build keeps (`tests/recomp/x86_rules.py`)
+
+`tests/recomp/run.py --device` runs 42 races between two to four threads of x86 code on every kind of core of the AYN Thor
+(`programs/litmus.c`) and counts outcomes that x86 forbids. The same races must go wrong in builds with `--tso=mono` and `off`, so the test can fail.
+Results of 2026-12-23: forbidden outcomes of the worst race of a group, over 12 runs of 0.4 to 1.5 million tries (`full` and `all`
+ran 24 more times: the zeros stayed zero).
+
+| Races (start of the name) | `off` / `mono` | default (`full`, `unit`) | `--vector-order=all` | `paranoid` |
+|---|---|---|---|---|
+| `order_`: integers, floats, unaligned, across a line or page, `rep`, x87 copies, IRIW, two writers, spin loops, vectors against integers in one function | 214,000 | 0 | 0 | 0 |
+| `order_buffer_`: a store, then `mfence` or a locked operation (also one that fails), then a load | 0 (the instruction itself orders) | 0 | 0 | 0 |
+| `call_`: an integer and a vector access with a call or return between them | 793,000 | **177,000** | 0 | 0 |
+| `loose_stack_flag_`: a flag in a thread's own stack frame, whose address another thread has | 264,000 | **226,000** | **177,000** | 0 |
+| `loose_vectors`, `loose_vector_float`, `loose_float_run`: vector or float accesses among themselves | 206,000 | **124,000** | **164,000** | 0 |
+| `whole_torn_16`: an aligned 16-byte vector in one piece | 0 | 0 | 0 | **457,000** |
+
+What a game would see, and what to do:
+
+- **A call between vector and integer accesses.** Half-new data after a lock-free flag or sequence number, when the copy is a function of its own (a
+  `memcpy` with vectors is one). The build has `str q0, [x8]` at the start of the callee and `ldr q0, [x8]; ...; ret` with nothing around it; `all` puts a
+  `dmb ishst` before the first and a `dmb ishld` after the second. **Use `--vector-order=all` for a game until its code is known not to need it.**
+- **A flag in the own stack frame.** A thread hands out work with the address of a local "done" variable, waits for it, and then reads old results; or it
+  sets such a flag and the other thread reads old data. The store is `stlr x14, [x29]; str x14, [x16]` (the second one, the flag, may be seen first), the
+  load `ldr x7, [x16]; ldapr x19, [x19]`. FEX's JIT makes the same exception for RSP. No option but `paranoid` orders it: give the function that level
+  with `--tso-ranges` (measured: 0 in 4 runs). A flag that is reached through a pointer, as in a wait function that gets its address, is ordered.
+- **Vectors and float runs among themselves.** Seen only when the flag itself is a vector or a float of a long run. `--no-float-runs` orders the floats (0);
+  vectors need `paranoid`, which can tear a 16-byte value. No level keeps both promises.
+- **Locked operations across 16 bytes** (`programs/split.c`). x86 does them in one piece, ARM64 has no instruction for it: recompiled code stops with
+  SIGBUS. Inside 16 aligned bytes any address works. Nothing emulates the others yet; the app's SIGBUS handler only knows the JIT's code.
+- Without the vector barriers (`--vector-order=off`) `order_vector_flag` goes wrong 410,000 times in a run: the default's barriers do work.
+- `--lock-dmb` changes nothing: the same races go wrong with it, and none of the locked ones without it. An acquire-release atomic is ordered with what follows it in ARM's current memory model.
+
+Floating point (`programs/floats.c`): 940 values, 870 as on x86-64. The other 70 are in `tests/recomp/floats_known.txt` with both values, and any other
+difference fails. AVX lanes, upper halves (cleared by VEX instructions, kept by SSE ones, also across calls), signed zeros, compares, and all four
+rounding modes of SSE and AVX are right. Different, and accepted:
+
+| Difference | What a program can see |
+|---|---|
+| x86's own NaN (0/0) has its sign bit set, ARM's has not | Only the bits: `movmskps`, printing, hashing. It stays a NaN |
+| A quiet and a signalling NaN together: x86 gives the first, ARM the signalling one | Only the payload of a NaN |
+| Flushing of denormals: one switch for operands and results (no FEAT_AFP on the Thor) | Nothing when MXCSR has both bits or neither (the PS4's fibers start with both); with one bit, denormals are kept or flushed wrongly |
+| A product that rounds up to the least normal number is flushed | 0 instead of 2.2e-308, very rarely |
+| x87 registers are doubles | 53 bits instead of 64: `long double` is a `double`, and **an 8-byte integer copied with `fild`/`fistp` loses its low bits above 2^53** |
+| `fistp` of a NaN or a number out of range | The largest number or 0 instead of the least (16 bits: the low half) |
+| `fldcw` also sets the rounding of SSE, and MXCSR that of x87; the last one wins | Wrong last digits after x87 code that changes its rounding and does not put it back |
+| x87 exception flags and signalling NaNs | `fnstsw` shows no divide by zero |
+
+The reference on a Mac is Rosetta. On x86-64 Linux, so in the pull request check, the original code runs on the CPU itself and the same table must hold
+there: `x86-64 reference:` in the log names the CPU. Results that the manuals leave open (`rcpps`, `fsin`, undefined flags) are not tested.
 
 ### LLVM modes
 
