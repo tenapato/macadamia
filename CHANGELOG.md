@@ -11,6 +11,13 @@ Newest first. Each section is also the text of that version's GitHub release, wh
 - A damaged file, a file of another game or a full device does not touch the saves you have. A restore that is cut off is finished, or undone, before the game starts.
 - The page shows when the game last saved. Close the game before you copy or restore its saves.
 
+## 0.5.1
+
+- A little faster (1-2 % in front of the Shrine): the graphics chip now waits only where the game itself asks for it. Before, it waited whenever two jobs shared a block of memory. That halves the renderer's waits, from about 620 to 310 per frame. (PAT-120)
+- The app uses [Macadamia Turnip 1.0.0](https://github.com/tenapato/macadamia-turnip), its graphics driver, which now has its own open-source repository. The driver itself has not changed.
+
+**Known problem:** after "Quit Game", the title menu does not offer to continue your game. Choosing "New Game" there may overwrite your progress. Close the app and start it again instead: it loads your save by itself.
+
 ## 0.5.0
 
 **Add games from inside the app, and a little more speed.**

@@ -4054,7 +4054,7 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
         }
         std::tie(range.buffer, range.offset) =
             buffer_cache.ObtainBuffer(range.base_address, size, false);
-        needs_barrier |= runtime.IsBufferAccessed(range.buffer, range.offset, size);
+        needs_barrier |= runtime.IsGuestConflict(range.buffer, range.offset, size, false);
         fixed_function_reads.push_back({range.buffer, range.offset, static_cast<u32>(size), false});
     }
 
@@ -4136,7 +4136,7 @@ void Rasterizer::BindIndexBuffer(u32 index_offset) {
     const u32 index_buffer_size = regs.num_indices * index_size;
     const auto [buffer, offset] =
         buffer_cache.ObtainBuffer(index_address, index_buffer_size, false);
-    needs_barrier |= runtime.IsBufferAccessed(buffer, offset, index_buffer_size);
+    needs_barrier |= runtime.IsGuestConflict(buffer, offset, index_buffer_size, false);
     fixed_function_reads.push_back({buffer, offset, index_buffer_size, false});
     if (SotcOps::kOn) [[unlikely]] { // sotc: SOTC_OP_STATS=1
         SotcOps::ib_desc = SotcOps::Mix(std::bit_cast<u64>(buffer->Handle()), u64{index_size});
@@ -4410,11 +4410,19 @@ void Rasterizer::CaptureTextures() {
     }
 }
 
+void Rasterizer::GuestSync(u64 sequence) {
+    if (sequence != guest_sync_seen) {
+        guest_sync_seen = sequence;
+        runtime.GuestSynced();
+    }
+}
+
 void Rasterizer::ResetBindings(bool is_compute) {
     CaptureTextures();
     for (auto& image_id : bound_images) {
         texture_cache.GetImage(image_id).binding = {};
     }
+    runtime.guest_access = true; // macadamia: SOTC_GUEST_SYNC
     for (const auto [buffer, offset, size, is_written] : bound_buffers) {
         const auto dst_stage = is_compute ? vk::PipelineStageFlagBits2::eComputeShader
                                           : vk::PipelineStageFlagBits2::eAllGraphics;
@@ -4429,6 +4437,7 @@ void Rasterizer::ResetBindings(bool is_compute) {
                              vk::AccessFlagBits2::eVertexAttributeRead |
                                  vk::AccessFlagBits2::eIndexRead);
     }
+    runtime.guest_access = false;
     fixed_function_reads.clear();
     bound_images.clear();
     bound_buffers.clear();
@@ -4829,7 +4838,7 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, Shader::Backend::Binding
                     Core::MemoryManager::NoteHostWrite(vsharp.base_address, size, 7,
                                                        stage.pgm_hash);
                 }
-                needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
+                needs_barrier |= runtime.IsGuestConflict(buffer, offset, size, desc.is_written);
             }
         }
 

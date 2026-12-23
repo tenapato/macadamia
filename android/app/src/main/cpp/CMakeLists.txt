@@ -80,6 +80,8 @@ add_library(main SHARED
     guest/sotc_guest.h
 )
 
+# (before its first use: a clean build left it off for the library below)
+option(SOTC_LTO "ThinLTO for libmain.so" ON)
 # Standalone preparation library (link_modules only, no GPU/runtime deps)
 add_library(sotc_prepare SHARED
     loader/prepare_jni.cpp
@@ -106,7 +108,6 @@ target_link_libraries(main PRIVATE SDL3::SDL3 adrenotools fexcore
 # loader (inlining across files: the profile is flat), and no PLT for libmain.so's own calls
 # (@plt was ~2% of the draw thread): -fno-semantic-interposition + -Bsymbolic-functions.
 # SOTC_LTO=OFF builds without LTO (faster builds while debugging).
-option(SOTC_LTO "ThinLTO for libmain.so" ON)
 foreach(target main bbgpu sotc_runtime)
     target_compile_options(${target} PRIVATE -O2 -fno-semantic-interposition)
     if(SOTC_LTO)
