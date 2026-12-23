@@ -29,7 +29,7 @@ import java.util.zip.ZipInputStream;
  * The chosen package is extracted into app-private storage, where the linker may dlopen it.
  */
 final class DriverInstaller {
-    /** Mesa's Turnip with the patches of android/patches/turnip (android/build-turnip.sh). */
+    /** Macadamia Turnip (android/fetch-turnip.sh). */
     static final String DEFAULT = "bundled:turnip-macadamia.zip";
 
     static final class Driver {

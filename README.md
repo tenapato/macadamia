@@ -14,7 +14,7 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 
 [Releases](https://github.com/tenapato/macadamia/releases) has the app (APK) and, for developers, the recompiler alone (zip). [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
-The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The app brings its own graphics driver (Turnip, for Adreno 7xx): the Thor's built-in driver cannot build the renderer's shaders.
+The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The app brings its own graphics driver ([Macadamia Turnip](https://github.com/tenapato/macadamia-turnip), for Adreno 7xx): the Thor's built-in driver cannot build the renderer's shaders.
 
 The app opens on a library of your games. To add one, tap **Add game** and pick the PKG of your own dump: the app unpacks it into its folder, and you can leave the app while it works. Packages straight from the store are encrypted and cannot be opened. You can also copy an unpacked folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes the games in it, but not your PKG.
 
@@ -50,7 +50,7 @@ The phone recompiles the test programs itself, runs them, and the results are ch
 After the steps above:
 
 ```sh
-brew install openjdk@21 glslang meson bison flex pkgconf && brew install --cask android-commandlinetools
+brew install openjdk@21 glslang && brew install --cask android-commandlinetools
 sdkmanager --sdk_root=$HOME/Library/Android/sdk "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.5"
 android/build.sh --install     # fetches the submodules, builds the APK and installs it
 android/check.sh               # runs the app's own checks on the device

@@ -36,7 +36,7 @@ rmdir $pre/lib
 cp compiler/out/android/macadamia-recomp $pre/jniLibs/arm64-v8a/libmacadamia_recomp.so
 cp -R compiler/out/android/bundle $pre/assets/bundle
 cp android/about.txt $pre/assets/about.txt
-android/build-turnip.sh > /dev/null
+android/fetch-turnip.sh > /dev/null
 android/build-pkg-tool.sh > /dev/null
 cp android/pkg-tool/ps4-pkg-tool $pre/jniLibs/arm64-v8a/libmacadamia_unpack.so
 cp android/turnip/turnip-macadamia.zip $pre/assets/
