@@ -2,6 +2,19 @@
 
 Newest first. Each section is also the text of that version's GitHub release.
 
+## 0.5.0
+
+**Add games from inside the app, and a little more speed.**
+
+- **Add game** on the library page: pick the PKG of your own dump, and the app checks it, shows what it is and unpacks it into its folder. You can leave the app while it works, or cancel. Shadow of the Colossus (13.6 GB) took 54 seconds on the AYN Thor. Store packages are encrypted and updates are not supported yet; both are refused with a message.
+- **Remove** on a game's page deletes the unpacked game. Your saves and the PKG stay.
+- About 5 % faster in front of the Shrine (16.1-16.3 FPS instead of 15.2-15.7). When the game needs a result from the graphics chip, it now waits for the work that made it, not for everything queued. 23.9 million bytes read this way were compared with the old way: no difference.
+
+**Known problems**
+
+- Still about 16 FPS in the heaviest place. `docs/PLAN.md` has what limits it and what we tried.
+- In one of more than 80 test starts the game ran with a black picture. Starting it again helped; the cause is not known yet.
+
 ## 0.4.0
 
 **A library, and games on your home screen.**

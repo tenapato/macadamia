@@ -26,7 +26,20 @@ Frame rate there, camera still, 16 GB Thor (`tools/bench-game.sh`, last 8-10 s o
 | Our Turnip, 640x360 | 17.8 |
 | Our Turnip, 960x540, sun shadows, bloom and blur off | 18.4, 18.5 |
 
-The GPU is the limit (93 % busy). Per frame at 1280x720, `SOTC_GPU_TIMES`: G-buffer 24 ms, compute 17 ms, depth pass 15 ms, shadow maps 10 ms, the rest about 7 ms. No difference: far shadows reused, x86 memory order off, less grass, a larger texture budget; worse: `gmem`. The user asks for 60 FPS: 16.7 ms for all of it. Realistic order: 30 stable first (culling of triangles before the G-buffer and depth passes, cheaper shadows), then frame generation for 60 shown frames. The Dark Souls III port reaches 40-58 on the same chip with that kind of work.
+**What limits it (version 0.5.0).** Two things in a row, seen in a scheduling trace. Of a 60 ms frame, the draw thread works for about 48 ms almost without a break, with the GPU beside it. For about 12 ms every thread waits: the game's four job workers need visibility results of the same frame (programs `0x50784801`, `0x93aec24b`, `0x2e0f474b`, `0x4defcf7f`), which the GPU makes behind everything queued before. So making one side faster alone gives little, and 30 FPS needs both to take half the time. The frame has 4,528 draws, 1,276 dispatches and 5.4 million triangles, about 10 per pixel at 960x540; the depth pass and the G-buffer draw the same 1,300 objects.
+
+| Tried in front of the Shrine, 960x540 (16.2-16.7 FPS on a cool device, 15.2-15.7 after an hour of tests) | FPS |
+|---|---|
+| **Wait for the submission that wrote the data, then read it in place** (`SOTC_RB_DIRECT_WAIT`, on since 0.5.0) | 16.1-16.3 against 15.2-15.7 |
+| Compiler profile of the renderer and the runtime (not kept: 1.3 MB file, a compiler crash to work around) | 16.7 against 16.4 |
+| Without the sun shadows' draws / without the G-buffer's (tests, wrong picture) | 16.7 / 18.2 |
+| The game's own triangle culling: saves 8 ms of drawing, costs 11 ms of compute | 12.8 |
+| Virtual geometry off (one run) | 17.6 |
+| `r_forceLod=2`: **objects lose their bodies**, not usable | 18.2-18.9 |
+| Draw thread on the fastest core; answers fetched together (`SOTC_RB_HOT`); read blocks of 4-16 KB; fog, tessellation, screen-space reflections or ambient occlusion off; image format lists; fewer submissions; second queue for the visibility work | no gain or worse |
+| Occlusion counters: the game draws the same whatever they say | no gain |
+
+`SOTC_GPU_TIMES` puts a wait around every draw: use its numbers only as proportions. Tests that remove the depth pass are wrong too: the game then takes hidden objects for visible and draws more. Next: cull triangles for the depth pass and the G-buffer together with one dispatch per frame part, as the Dark Souls III port does; it reaches 40-58 FPS on the same chip, with a game that draws less. The user asks for 60 FPS: 30 stable first, then frame generation for 60 shown frames.
 
 **Goal:** our own open-source repo: one Android app that recompiles PS4 games from the user's own dump, on the device, with a profile per game. First game: Shadow of the Colossus (SotC) on the AYN Thor.
 

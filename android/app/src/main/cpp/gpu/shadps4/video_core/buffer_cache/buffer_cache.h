@@ -317,6 +317,7 @@ private:
         bool data_ready{}; ///< sotc (SOTC_RB_AGE): its last GPU write had completed when asked
         bool cull{}; ///< sotc: SOTC_CULL_QUEUE: tick is the cull queue's
         bool q2{};   ///< sotc-android: SOTC_RB_Q2_ASYNC: tick is the second queue's timeline value
+        bool direct{}; ///< macadamia: SOTC_RB_DIRECT_WAIT: no copy, tick is the one that wrote the bytes
         bool pushed{};     ///< sotc (SOTC_RB_PUSH): recorded after its dispatch, no guest asked yet
         bool superseded{}; ///< sotc: another readback gathered its bytes (never served then)
         u64 map_generation{}; ///< sotc: clean_map_generation when pushed (served only if equal)

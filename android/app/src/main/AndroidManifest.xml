@@ -24,6 +24,9 @@
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
+        <!-- lets simpleperf measure the released app from a computer -->
+        <profileable android:shell="true" />
+
         <activity
             android:name=".HomeActivity"
             android:exported="true"

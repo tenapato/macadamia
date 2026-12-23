@@ -117,6 +117,10 @@ target_link_options(main PRIVATE -Wl,-Bsymbolic-functions -O2)
 if(SOTC_LTO)
     target_link_options(main PRIVATE -flto=thin -Wl,--thinlto-jobs=all)
 endif()
+# macadamia: ARMv8.2, which every phone with an Adreno 7xx has (atomics without a call).
+foreach(target main bbgpu sotc_runtime)
+    target_compile_options(${target} PRIVATE -march=armv8.2-a)
+endforeach()
 add_dependencies(main main_hook file_redirect_hook gsl_alloc_hook hook_impl)
 
 # sotc-android: the NDK 28 ThinLTO back end crashes (access violation in AArch64 instruction

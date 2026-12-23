@@ -811,6 +811,41 @@ void BufferCache::BeginAsyncReadback(AsyncReadback& readback) {
             return; // readback.waiting stays false: the guest thread goes on
         }
     }
+    // macadamia: SOTC_RB_DIRECT_WAIT (on; =0 off): the GPU has not finished these bytes. The copy below goes to the
+    // end of the queue, so the guest waited for all work before it. With arenas the CPU can see
+    // (unified memory) it is enough to wait for the submission that wrote them, and to read them
+    // in place (FinishDirectReadback).
+    static const bool direct_wait = [] {
+        const char* v = std::getenv("SOTC_RB_DIRECT_WAIT");
+        return !v || v[0] != '0';
+    }();
+    if (direct_wait && !cull_copy && pending_binds.empty()) {
+        u64 last_write = 0;
+        bool usable = !readback.pending.empty();
+        {
+            std::shared_lock lock{gpu_modified_mutex};
+            for (const auto& item : readback.pending) {
+                usable = usable && !item.arena->mapped_data.empty() && item.arena->is_coherent;
+                for (u64 page = item.addr >> 16;
+                     usable && item.size && page <= (item.addr + item.size - 1) >> 16; ++page) {
+                    const auto it = write_ticks.find(page);
+                    usable = it != write_ticks.end();
+                    last_write = usable ? std::max(last_write, it->second.tick) : 0;
+                }
+            }
+        }
+        if (usable && last_write != 0 && last_write <= scheduler.CurrentTick()) {
+            if (last_write == scheduler.CurrentTick()) {
+                scheduler.Flush();
+            }
+            readback.tick = last_write;
+            readback.direct = true;
+            readback.waiting = true;
+            inflight_readbacks.push_back(&readback);
+            SotcStats::readback_finish.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
     // Held until FinishAsyncReadback: the pool must not hand it out again before.
     const auto download =
         staging_pool.Request(total, VideoCore::MemoryType::HostCached, 0, true);
@@ -1259,6 +1294,32 @@ bool BufferCache::FinishAsyncReadback(AsyncReadback& readback, bool allow_requeu
     }
     readback.finished = true;
     std::erase(inflight_readbacks, &readback);
+    if (readback.direct) { // macadamia: SOTC_RB_DIRECT_WAIT
+        // An arena can be replaced while the guest waits: then its bytes are elsewhere.
+        bool valid = true;
+        for (const auto& item : readback.pending) {
+            valid = valid && address_space[item.addr >> ARENA_PAGE_BITS] == item.arena;
+        }
+        if (readback.dirty || !valid) {
+            SotcStats::readback_dirty_retries.fetch_add(1, std::memory_order_relaxed);
+            if (allow_requeue) {
+                return true;
+            }
+            DownloadMemory(readback.arena, readback.window_start, readback.window_size);
+        } else {
+            for (auto& item : readback.pending) {
+                for (auto& copy : item.copies) {
+                    copy.dstOffset = copy.srcOffset;
+                }
+                ApplyDownloads(std::span<const ReadbackItem>(&item, 1), item.arena->mapped_data.data(), 0);
+            }
+            SubtractDownloaded(readback.pending);
+        }
+        if (readback.is_write) {
+            MarkWrittenByGuest(readback.device_addr, readback.size);
+        }
+        return false;
+    }
     const Vulkan::StagingBufferRef download{
         .buffer = readback.download_buffer,
         .offset = readback.download_offset,
