@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.tenapato.macadamia;
 
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
@@ -50,7 +49,7 @@ public class ReportActivity extends BaseActivity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout page = page();
-        page.addView(text("Collecting…", 15, DIM, false));
+        page.addView(text("Collecting…", 15, colors.secondary, false));
         show(page);
         String game = getIntent().getStringExtra(GAME), happened = getIntent().getStringExtra(HAPPENED);
         long started = getIntent().getLongExtra(STARTED, 0);
@@ -83,18 +82,18 @@ public class ReportActivity extends BaseActivity {
     private LinearLayout page() {
         LinearLayout page = column();
         page.setPadding(dp(32), dp(24), dp(32), dp(32));
-        page.addView(text("Save a report", 30, TEXT, true));
-        page.addView(text("This is everything in it. It stays on this device until you share it.", 15, DIM, false));
+        page.addView(text("Save a report", 30, colors.text, true));
+        page.addView(text("This is everything in it. It stays on this device until you share it.", 15, colors.secondary, false));
         return page;
     }
 
     private void build(boolean running) {
         LinearLayout page = page();
-        card(page, "Summary").addView(text(texts.get(Report.SUMMARY).trim(), 15, TEXT, false));
+        card(page, "Summary").addView(text(texts.get(Report.SUMMARY).trim(), 15, colors.text, false));
 
         LinearLayout shot = card(page, "Picture");
         if (picture == null) {
-            shot.addView(text(running ? "The picture could not be taken." : "None: the game is not running any more. To send one, open the menu in the game (L3 + R3) and choose Report a problem.", 15, DIM, false));
+            shot.addView(text(running ? "The picture could not be taken." : "None: the game is not running any more. To send one, open the menu in the game (L3 + R3) and choose Report a problem.", 15, colors.secondary, false));
         } else {
             ImageView view = new ImageView(this);
             view.setImageBitmap(BitmapFactory.decodeByteArray(picture, 0, picture.length));
@@ -111,18 +110,18 @@ public class ReportActivity extends BaseActivity {
         }
 
         LinearLayout logs = card(page, "Logs");
-        logs.addView(text("Your player name, typed text, names of controllers, folders outside the app and addresses are taken out. Select a log to read it.", 15, DIM, false));
+        logs.addView(text("Your player name, typed text, names of controllers, folders outside the app and addresses are taken out. Select a log to read it.", 15, colors.secondary, false));
         for (Map.Entry<String, String> e : texts.entrySet()) {
             if (e.getKey().equals(Report.SUMMARY)) continue;
             int kb = (e.getValue().getBytes(StandardCharsets.UTF_8).length + 1023) >> 10;
             logs.addView(button(e.getKey() + ", " + kb + " KB", v -> read(e.getKey(), e.getValue())));
         }
 
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = actions(560);
         row.addView(button("Share", v -> share()));
         row.addView(button("Save as a file", v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/zip").putExtra(Intent.EXTRA_TITLE, Report.fileName()), SAVE)));
-        row.addView(button(running ? "Back to the game" : "Close", v -> finish()));
+        row.addView(button(running ? "Back to the game" : "Close", false, v -> finish()));
         page.addView(row);
         show(page);
     }
@@ -133,14 +132,14 @@ public class ReportActivity extends BaseActivity {
         list.setAdapter(new ArrayAdapter<String>(this, 0, log.split("\n")) {
             @Override
             public View getView(int at, View old, ViewGroup parent) {
-                TextView line = old != null ? (TextView) old : text("", 12, TEXT, false);
+                TextView line = old != null ? (TextView) old : text("", 12, colors.text, false);
                 line.setPadding(dp(24), 0, dp(24), 0);
                 line.setText(getItem(at));
                 return line;
             }
         });
         list.setDividerHeight(0);
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(name).setView(list).setPositiveButton("Close", null).show();
+        dialog().setTitle(name).setView(list).setPositiveButton("Close", null).show();
     }
 
     // ---- the file -----------------------------------------------------------------------------------

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.tenapato.macadamia;
 
-import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -21,15 +23,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 
-/** The on-screen buttons, the graphics driver, the checks, the device and the credits. */
+/** Appearance, touch controls, the graphics driver, the checks, the device and the credits. */
 public class SettingsActivity extends BaseActivity {
     private static final int PICK_DRIVER = 1, RUN_NATIVE = 2;
 
     private Settings settings;
     private LinearLayout results;
     private TextView driver;
-    private Button run;
+    private Button run, mint, amber;
     private boolean running;
+    private Checks.Result recompiler;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -38,20 +41,37 @@ public class SettingsActivity extends BaseActivity {
 
         LinearLayout page = column();
         page.setPadding(dp(32), dp(24), dp(32), dp(32));
-        page.addView(text("Settings", 30, TEXT, true));
-        page.addView(text("Macadamia " + version(), 15, DIM, false));
+        page.addView(text("Settings", 30, colors.text, true));
+        page.addView(text("Macadamia " + version(), 15, colors.secondary, false));
+
+        LinearLayout appearance = card(page, "Interface color");
+        LinearLayout choices = actions(320);
+        mint = colorChoice("Mint", Palette.MINT);
+        amber = colorChoice("Amber", Palette.AMBER);
+        choices.addView(mint);
+        choices.addView(amber);
+        Configuration config = getResources().getConfiguration();
+        if (config.screenWidthDp >= 560 * config.fontScale) {
+            appearance.setOrientation(LinearLayout.HORIZONTAL);
+            appearance.setGravity(Gravity.CENTER_VERTICAL);
+            appearance.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            for (Button choice : new Button[] {mint, amber}) {
+                ((LinearLayout.LayoutParams) choice.getLayoutParams()).topMargin = 0;
+            }
+        }
+        appearance.addView(choices);
 
         LinearLayout checks = card(page, "Checks");
-        checks.addView(text("Tests the recompiler, the processor and the graphics of this device. No game is needed. The screen changes colour for a few seconds.", 15, DIM, false));
+        checks.addView(text("Tests the recompiler, the processor and the graphics of this device. No game is needed. The screen changes colour for a few seconds.", 15, colors.secondary, false));
         run = button("Run checks", v -> runChecks());
         checks.addView(run);
         results = column();
         checks.addView(results);
 
         LinearLayout graphics = card(page, "Graphics driver");
-        driver = text("", 15, TEXT, false);
+        driver = text("", 15, colors.text, false);
         graphics.addView(driver);
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = actions(480);
         row.addView(button("Choose", v -> chooseDriver()));
         row.addView(button("Add a driver (.zip)", v -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_DRIVER)));
@@ -59,23 +79,42 @@ public class SettingsActivity extends BaseActivity {
 
         LinearLayout controls = card(page, "Touch controls");
         controls.addView(text("The buttons on the screen while you play. Automatic hides them when you use a controller, and shows them again when you touch the screen. "
-                + "The quick menu in the game has the same choice: swipe from the left edge, or press L3 + R3.", 15, DIM, false));
+                + "The quick menu in the game has the same choice: swipe from the left edge, or press L3 + R3.", 15, colors.secondary, false));
         touch = button("", v -> chooseTouch());
         controls.addView(touch);
 
         LinearLayout device = card(page, "This device");
         device.addView(text(String.format(Locale.ROOT, "%s, %s %s, Android %s, %.1f GB of memory", Build.MODEL, Build.SOC_MANUFACTURER, Build.SOC_MODEL,
-                Build.VERSION.RELEASE, Settings.totalRam(this) / 1073741824.0), 15, TEXT, false));
+                Build.VERSION.RELEASE, Settings.totalRam(this) / 1073741824.0), 15, colors.text, false));
 
         LinearLayout about = card(page, "About");
-        about.addView(text(asset("about.txt"), 14, DIM, false));
+        about.addView(text(asset("about.txt"), 14, colors.secondary, false));
         about.addView(button("Licences", v -> showText("Licences", asset("licenses.txt"))));
 
         show(page);
         showDriver();
-        run.requestFocus();
-        if (state != null && state.getBoolean("results")) showNative();
+        (colors == Palette.MINT ? mint : amber).requestFocus();
+        if (state != null && state.getBoolean("results")) {
+            if (state.containsKey("checkName")) {
+                recompiler = new Checks.Result(state.getString("checkName"), state.getBoolean("checkOk"), state.getString("checkText"));
+                show(recompiler);
+            }
+            showNative();
+        }
         if (state == null && getIntent().getBooleanExtra("checks", false)) runChecks();   // android/check.sh
+    }
+
+    private Button colorChoice(String label, Palette palette) {
+        boolean selected = colors == palette;
+        Button choice = button(selected ? "✓  " + label : label, selected, v -> {
+            if (palette == colors) return;
+            palette.save(this);
+            recreate();
+        });
+        choice.setSelected(selected);
+        choice.setContentDescription(label);
+        if (!selected) choice.setBackgroundTintList(ColorStateList.valueOf(colors.background));
+        return choice;
     }
 
     // ---- checks -----------------------------------------------------------------------------------
@@ -83,14 +122,17 @@ public class SettingsActivity extends BaseActivity {
     private void runChecks() {
         if (running) return;
         running = true;
+        mint.setEnabled(false);
+        amber.setEnabled(false);
         run.setEnabled(false);
         run.setText("Running…");
         results.removeAllViews();
-        results.addView(text("Translating the test programs…", 15, DIM, false));
+        results.addView(text("Translating the test programs…", 15, colors.secondary, false));
         new Thread(() -> {
             Checks.Result result = Checks.recompiler(this);
             runOnUiThread(() -> {
                 results.removeAllViews();
+                recompiler = result;
                 show(result);
                 try {
                     Checks.clearNative(this);
@@ -111,13 +153,15 @@ public class SettingsActivity extends BaseActivity {
 
     private void finishChecks() {
         running = false;
+        mint.setEnabled(true);
+        amber.setEnabled(true);
         run.setEnabled(true);
         run.setText("Run checks");
         run.requestFocus();
     }
 
     private void show(Checks.Result r) {
-        TextView line = text((r.ok ? "✓  " : "✗  ") + r.name + ": " + r.text, 16, r.ok ? GOOD : BAD, false);
+        TextView line = text((r.ok ? "✓  " : "✗  ") + r.name + ": " + r.text, 16, r.ok ? 0xff8fce8b : colors.error, false);
         line.setPadding(0, dp(8), 0, 0);
         results.addView(line);
     }
@@ -134,7 +178,7 @@ public class SettingsActivity extends BaseActivity {
 
     private void chooseTouch() {
         File file = TouchButtons.file(getFilesDir());
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Touch controls")
+        dialog().setTitle("Touch controls")
                 .setSingleChoiceItems(TouchButtons.MODES, TouchButtons.mode(file), (dialog, i) -> {
                     try {
                         TouchButtons.setMode(file, i);
@@ -156,7 +200,7 @@ public class SettingsActivity extends BaseActivity {
             names[i] = found.get(i).title + "\n" + found.get(i).detail;
             if (found.get(i).value.equals(settings.str("driver"))) current = i;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Graphics driver")
+        dialog().setTitle("Graphics driver")
                 .setSingleChoiceItems(names, current, (dialog, i) -> {
                     settings.put("driver", found.get(i).value);
                     showDriver();
@@ -197,6 +241,11 @@ public class SettingsActivity extends BaseActivity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        if (recompiler != null) {
+            state.putString("checkName", recompiler.name);
+            state.putString("checkText", recompiler.text);
+            state.putBoolean("checkOk", recompiler.ok);
+        }
         state.putBoolean("results", !running && results.getChildCount() > 0);
     }
 

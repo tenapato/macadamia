@@ -184,7 +184,7 @@ public class ReportTest {
         View page = ((ViewGroup) ((ViewGroup) root).getChildAt(0)).getChildAt(0);
         Bitmap b = Bitmap.createBitmap(page.getWidth(), page.getHeight(), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(b);
-        canvas.drawColor(BaseActivity.BACK);
+        canvas.drawColor(Palette.read(root.getContext()).background);
         page.draw(canvas);
         new File(folder).mkdirs();
         try (OutputStream out = new FileOutputStream(new File(folder, name + ".png"))) {

@@ -78,11 +78,11 @@ final class GameSaves {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         p.topMargin = page.dp(20);
         all.setLayoutParams(p);
-        state = page.text("Saves", 15, BaseActivity.DIM, false);
+        state = page.text("Saves", 15, page.colors.secondary, false);
         all.addView(state);
-        LinearLayout row = new LinearLayout(page);
-        copy = page.button("Save a copy", v -> pickCopy());
-        restore = page.button("Restore", v -> pickRestore());
+        LinearLayout row = page.actions(360);
+        copy = page.button("Save a copy", false, v -> pickCopy());
+        restore = page.button("Restore", false, v -> pickRestore());
         copy.setContentDescription("Save a copy of the saves");
         restore.setContentDescription("Restore the saves");
         row.addView(copy);
@@ -218,13 +218,14 @@ final class GameSaves {
         if (page.isFinishing() || page.isDestroyed()) return;
         String question = "The last save in this copy is of " + when(c.newest()) + ".";
         if (now > 0) question += "\n\nIt replaces all saves of this game in Macadamia. The last of those is of " + when(now) + ". To keep them, save a copy of them first.";
-        new AlertDialog.Builder(page, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Restore the saves of " + game.title + "?").setMessage(question)
+        AlertDialog confirm = page.dialog().setTitle("Restore the saves of " + game.title + "?").setMessage(question)
                 .setNegativeButton("Cancel", null).setPositiveButton("Restore", (d, w) -> run("Restoring the saves…", "The saves were not restored", () -> {
                     try (InputStream in = open(uri)) {
                         saves(page, game).restore(in);
                     }
                     return "The saves are restored";
                 })).show();
+        confirm.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
     }
 
     private InputStream open(Uri uri) throws IOException {

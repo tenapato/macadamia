@@ -1,0 +1,10 @@
+<resources>
+    <style name="MintDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#62F1CE</item>
+        <item name="android:colorBackground">#172C30</item>
+    </style>
+    <style name="AmberDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFB861</item>
+        <item name="android:colorBackground">#30241F</item>
+    </style>
+</resources>

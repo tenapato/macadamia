@@ -2,7 +2,7 @@
 
 Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
-## 0.9.0
+## 0.10.0
 
 **Report a problem from inside the app.**
 
@@ -12,7 +12,7 @@ Newest first. Each section is also the text of that version's GitHub release, wh
 - Your player name, typed text, the names of your controllers, folders outside the app and addresses are taken out of the logs. The picture can be left out.
 - The last lines before the game stops itself are no longer lost, and the checks in Settings no longer replace the game's log.
 
-## 0.8.0
+## 0.9.0
 
 **Keep your saves when you uninstall the app.**
 
@@ -21,7 +21,7 @@ Newest first. Each section is also the text of that version's GitHub release, wh
 - A damaged file, a file of another game or a full device does not touch the saves you have. A restore that is cut off is finished, or undone, before the game starts.
 - The page shows when the game last saved. Close the game before you copy or restore its saves.
 
-## 0.7.0
+## 0.8.0
 
 **The on-screen buttons leave the picture free when you play with real ones.**
 
@@ -29,6 +29,12 @@ Newest first. Each section is also the text of that version's GitHub release, wh
 - Touch the screen to bring them back. That first touch presses nothing. They also come back when the controller disconnects.
 - A touch button that you still hold when they hide is let go in the game at once.
 - **Settings > Touch controls**: automatic, always or never. The quick menu in the game (swipe from the left edge, or L3 + R3) has the same choice, and opens with "never" too.
+
+## 0.7.0
+
+- The library now shows artwork for the selected game above a row of covers. Tap a cover to preview it and again to open it, or use the D-pad and A.
+- Choose **Mint** (the default) or **Amber** under **Settings → Interface color**. Macadamia remembers your choice.
+- New Macadamia wordmark and launcher icon, including a monochrome icon for themed launchers.
 
 ## 0.6.1
 
