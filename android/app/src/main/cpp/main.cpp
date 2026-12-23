@@ -390,6 +390,14 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (game_owns_window) {
+        // The detached guest and its audio threads still use SDL. Quit the dedicated :game
+        // process together, before SDL_Quit can destroy a mutex under a running mixer.
+        LOGI("leaving game");
+        sotc_drain_log();
+        _exit(0);
+    }
+
     vk.Shutdown();
     SDL_DestroyWindow(window);
     SDL_Quit();
