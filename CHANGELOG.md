@@ -1,6 +1,6 @@
 # Changelog
 
-Newest first. Each section is also the text of that version's GitHub release.
+Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
 ## 0.5.0
 

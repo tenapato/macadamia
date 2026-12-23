@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds macadamia-recomp for Android (ARM64, NDK r29) on an Apple Silicon Mac: the program that recompiles a game on the phone itself.
-#   compiler/arm64/build-android.sh
+# Builds macadamia-recomp for Android (ARM64, NDK r29) on an Apple Silicon Mac or on x86-64 Linux: the program that
+# recompiles a game on the phone itself.
+#   compiler/arm64/build-android.sh          everything
+#   compiler/arm64/build-android.sh --llvm   only LLVM, the slow part (the release workflow keeps it between runs)
 # Output: compiler/out/android/ with
 #   macadamia-recomp   the compiler (needs only bionic's libc, libm and libdl; LLVM and LLD are inside)
 #   bundle/            what the link of a recompiled library needs: x87 helpers, compiler builtins, stubs of libm and of the runtime
-# Needs Homebrew's cmake, ninja and llvm (its llvm-tblgen must be version LLVM_VER). The first run downloads about 1.2 GB into compiler/.local-deps
+# Needs cmake, ninja, and an LLVM whose llvm-tblgen is version LLVM_VER: Homebrew's, or on Linux LLVM_BIN (scripts/ci-setup.sh installs one). The first run downloads about 1.2 GB into compiler/.local-deps
 # and builds LLVM; later runs only build what changed. Follows arm64/build.sh and package-android.sh of the Bloodborne Android Rebuild Tool.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
@@ -13,15 +15,17 @@ root=$PWD deps=$PWD/.local-deps out=$PWD/out/android
 LLVM_VER=23.1.8 LLVM_SHA=3c29e3e3f31b01df916fabbbf3590bb1901e6e88f96daa1891f9722a33916433
 MIMALLOC_VER=3.6.0
 API=30
-JOBS=${JOBS:-$(($(sysctl -n hw.ncpu) - 2))}
 SONAME=libmacadamia_cpu.so   # the default of --runtime-soname
-[[ $(uname -sm) == "Darwin arm64" ]] || { echo "this script is for Apple Silicon Macs" >&2; exit 1; }
-tblgen=$(brew --prefix llvm)/bin
-[[ $("$tblgen/llvm-tblgen" --version) == *"version $LLVM_VER"* ]] || { echo "Homebrew's llvm is not $LLVM_VER: change LLVM_VER and LLVM_SHA in this script to match it" >&2; exit 1; }
+case $(uname -sm) in
+    "Darwin arm64") host=darwin-x86_64 tblgen=$(brew --prefix llvm)/bin JOBS=${JOBS:-$(($(sysctl -n hw.ncpu) - 2))} ;;
+    "Linux x86_64") host=linux-x86_64 tblgen=${LLVM_BIN:-/usr/lib/llvm-${LLVM_VER%%.*}/bin} JOBS=${JOBS:-$(nproc)} ;;
+    *) echo "this script is for Apple Silicon Macs and x86-64 Linux" >&2; exit 1 ;;
+esac
+[[ $("$tblgen/llvm-tblgen" --version) == *"version $LLVM_VER"* ]] || { echo "the LLVM in $tblgen is not $LLVM_VER: change LLVM_VER and LLVM_SHA in this script to match it" >&2; exit 1; }
 
 ./fetch-ndk.sh
 ndk=$deps/android/ndk/android-ndk-r29
-nbin=$ndk/toolchains/llvm/prebuilt/darwin-x86_64
+nbin=$ndk/toolchains/llvm/prebuilt/$host
 toolchain=$ndk/build/cmake/android.toolchain.cmake
 mkdir -p "$deps/dl" "$deps/src" out
 
@@ -53,6 +57,7 @@ if [[ ! -f $lb/.done-$LLVM_VER ]]; then
         LLVMTargetParser LLVMOption LLVMBinaryFormat LLVMProfileData LLVMDebugInfoDWARF >> out/llvm-android.log 2>&1 || { grep -E "error:|FAILED" out/llvm-android.log | head -20 >&2; exit 1; }
     touch "$lb/.done-$LLVM_VER"
 fi
+[[ ${1-} != --llvm ]] || exit 0
 
 fex=$root/out/recomp-fex
 [[ -f $fex/FEXCore/CMakeLists.txt ]] || ./fetch-fex.sh "$root/third_party/FEX" "$fex"

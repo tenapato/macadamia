@@ -12,7 +12,8 @@ patches=$PWD/android/patches/pkg-tool t=$PWD/android/pkg-tool
 stamp="$COMMIT $(cat "$patches"/*.patch "$0" | shasum -a 256 | cut -c1-16)"
 [[ ! -f $t/.done || $(<"$t/.done") != "$stamp" ]] || { echo "$t/ps4-pkg-tool is up to date"; exit 0; }
 compiler/fetch-ndk.sh > /dev/null
-ndk=$PWD/compiler/.local-deps/android/ndk/android-ndk-r29 llvm=$PWD/compiler/.local-deps/android/ndk/android-ndk-r29/toolchains/llvm/prebuilt/darwin-x86_64
+[[ $(uname -s) == Darwin ]] && host=darwin-x86_64 || host=linux-x86_64
+ndk=$PWD/compiler/.local-deps/android/ndk/android-ndk-r29 llvm=$PWD/compiler/.local-deps/android/ndk/android-ndk-r29/toolchains/llvm/prebuilt/$host
 mkdir -p "$t"
 fetch() { [[ -d $1/.git ]] || { git init -q "$1"; git -C "$1" fetch -q --depth 1 "$2" "$3"; }; git -C "$1" checkout -qf "$3"; }
 fetch "$t/src" https://github.com/xXJSONDeruloXx/ps4-pkg-tools "$COMMIT"
@@ -20,7 +21,7 @@ for m in cryptopp cryptopp-cmake fmt zlib; do   # (zlib: only its headers)
     fetch "$t/src/externals/$m" "$(git config -f "$t/src/.gitmodules" "submodule.externals/$m.url")" "$(git -C "$t/src" ls-tree HEAD "externals/$m" | awk '{print $3}')"
 done
 for p in "$patches"/*.patch; do patch -d "$t/src" -p1 -s -t < "$p"; done
-sed -i '' 's|</usr/include/zlib.h>|<zlib.h>|' "$t/src/src/core/file_format/pkg.cpp"
+sed -i.orig 's|</usr/include/zlib.h>|<zlib.h>|' "$t/src/src/core/file_format/pkg.cpp"
 rm -rf "$t/build"
 cmake -S "$t/src" -B "$t/build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 \
     -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DBUILD_PKG_QT_GUI=OFF -DCRYPTOPP_BUILD_TESTING=OFF \

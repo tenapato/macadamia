@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds the app on an Apple Silicon Mac.
+# Builds the app on an Apple Silicon Mac, or on x86-64 Linux (scripts/ci-setup.sh installs what that needs).
 #   android/build.sh            the APK: android/app/build/outputs/apk/release/app-release.apk
 #   android/build.sh --install  the same, then installs it on the connected device
-# Needs Homebrew's openjdk@21 and glslang, the Android SDK with platform 36, NDK 28.2.13676358 and CMake 3.31.5 (README.md), and a configured
+# On a Mac it needs Homebrew's openjdk@21 and glslang, the Android SDK with platform 36, NDK 28.2.13676358 and CMake 3.31.5 (README.md), and a configured
 # build/compiler. The first run fetches the submodules and builds LLVM.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
-export JAVA_HOME=${JAVA_HOME_21:-$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home}
-export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+if [[ $(uname -s) == Darwin ]]; then
+    export JAVA_HOME=${JAVA_HOME_21:-$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home}
+    export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+fi
+: "${JAVA_HOME:?}" "${ANDROID_HOME:?}"
 [[ -d $ANDROID_HOME/ndk/28.2.13676358 ]] || { echo "no NDK 28.2.13676358 in $ANDROID_HOME" >&2; exit 1; }
 
 # Only the submodules the build needs: FEX's others are test programs.

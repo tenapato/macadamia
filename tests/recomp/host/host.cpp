@@ -2,12 +2,13 @@
 // Runs a synthetic PS4 program and prints what it reports, one line per value.
 //
 //   host-x86_64 <image>          the original x86-64 code (the CPU, or Rosetta, executes it): the reference
-//   host-arm64 <image> <lib.so>  the library macadamia-recomp made from the image. It is the Android ARM64 file itself: macOS cannot dlopen
-//                                it, so a small ELF loader maps it. The interface is compiler/docs/RECOMP_ABI.md.
+//   host-arm64 <image> <lib.so>  the library macadamia-recomp made from the image. It is the Android ARM64 file itself: macOS and glibc cannot
+//                                dlopen it, so a small ELF loader maps it. On x86-64 Linux qemu runs this program. The interface is compiler/docs/RECOMP_ABI.md.
 //   host-android <image> <lib.so>  the same on a phone, where Android's own dlopen loads the library. This source is then libmacadamia_cpu.so,
 //                                the runtime library the recompiled one asks for (launcher.cpp is the program).
 //
 // The same source builds them all, so the host functions and the image loader cannot differ between them.
+#include <algorithm>
 #include <atomic>
 #include <cinttypes>
 #include <cmath>
@@ -26,9 +27,8 @@
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
-#if defined(__aarch64__)
-#include <libkern/OSCacheControl.h>
 #endif
+#if !defined(__ANDROID__)
 #define HELPER static
 #else
 #include <dlfcn.h>
@@ -205,12 +205,12 @@ HELPER void bbr_set_rounding(uint64_t mode, uint64_t, uint64_t) {
 HELPER uint64_t bbr_get_rounding() { return rmode(__builtin_arm_rsr64("FPCR") >> 22); }
 HELPER uint64_t bbr_push_rounding(uint64_t mode) { const uint64_t c = __builtin_arm_rsr64("FPCR"); __builtin_arm_wsr64("FPCR", (c & ~(3ull << 22)) | rmode(mode) << 22); return c; }
 HELPER void bbr_pop_rounding(uint64_t saved) { __builtin_arm_wsr64("FPCR", saved); }
-#if defined(__APPLE__)
+#if !defined(__ANDROID__)
 __int128 __divti3(__int128, __int128); unsigned __int128 __udivti3(unsigned __int128, unsigned __int128);
 __int128 __modti3(__int128, __int128); unsigned __int128 __umodti3(unsigned __int128, unsigned __int128);
 #endif
 }
-#if defined(__APPLE__)
+#if !defined(__ANDROID__)
 #define F(name) {#name, (void*)name}
 static const std::map<std::string, void*> kRuntime = {
   F(bbr_dispatch), F(bbr_dispatch_tail), F(bbr_unwound), F(bbr_dirty_entry), F(bbr_trap), F(bbr_syscall), F(bbr_cpuid), F(bbr_rdtsc), F(bbr_xgetbv), F(bbr_processor_id),
@@ -236,7 +236,7 @@ static uint64_t callGuest(uint64_t fn, uint64_t arg) {
   return s.regs[RAX];
 }
 
-#if defined(__APPLE__)
+#if !defined(__ANDROID__)
 struct Section { uint32_t name, type; uint64_t flags, addr, offset, size; uint32_t link, info; uint64_t align, entsize; };
 struct Segment { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; };
 struct Symbol { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; };
@@ -271,7 +271,7 @@ static void openLibrary(const char* path) {
   }
   for (int i = 0; i < phnum; ++i) if (ph[i].type == 1 && ph[i].flags & 1) {
     uint8_t* lo = base + (ph[i].vaddr & ~(Page - 1)); const size_t n = pageUp(ph[i].vaddr + ph[i].memsz) - (ph[i].vaddr & ~(Page - 1));
-    if (mprotect(lo, n, PROT_READ | PROT_EXEC)) die("mprotect"); sys_icache_invalidate(lo, n);
+    if (mprotect(lo, n, PROT_READ | PROT_EXEC)) die("mprotect"); __builtin___clear_cache((char*)lo, (char*)lo + n);
   }
 }
 #else
@@ -291,7 +291,7 @@ static void loadLibrary(const char* path) {
 }
 #endif
 
-#if defined(__APPLE__)
+#if !defined(__ANDROID__)
 #define HOST_MAIN main
 #else
 #define HOST_MAIN macadamia_test_main

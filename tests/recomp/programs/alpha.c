@@ -187,8 +187,11 @@ NOINLINE static void masked(void) {   // accesses to chosen elements only
   }
   host_report("masked_loads", h); host_report("masked_stores", g);
 }
-// 0x3a7700000002 is a plain number that looks like an address of this image at the recompiler's first lift base.
-NOINLINE static u64 lookalike(u64 x) { return (x ^ 0x3a7700000002ull) + 0x3a7700000100ull; }
+// Plain numbers that look like addresses of this image at the recompiler's first lift base (on a Mac; run.py gives another one on Linux).
+#ifndef LIFT_BASE
+#define LIFT_BASE 0x3a7700000000ull
+#endif
+NOINLINE static u64 lookalike(u64 x) { return (x ^ (LIFT_BASE + 2)) + (LIFT_BASE + 0x100); }
 NOINLINE static u64 sum7(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u64 g, u64 h) { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h; }
 
 EXPORT void _start(void) {

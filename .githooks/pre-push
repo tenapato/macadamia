@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stops a push to main by mistake: a push to main can release the app. Turn it on once per clone: git config core.hooksPath .githooks
+# When you mean it: ALLOW_MAIN=1 git push
+while read -r _ _ remote_ref _; do
+    if [[ $remote_ref == refs/heads/main && ${ALLOW_MAIN-} != 1 ]]; then
+        echo "pre-push: main is changed by pull requests only (CONTRIBUTING.md). Push a feat/... branch, or use ALLOW_MAIN=1 git push." >&2
+        exit 1
+    fi
+done

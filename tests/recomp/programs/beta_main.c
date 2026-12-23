@@ -99,6 +99,11 @@ static void messages(u64 id) {
 // A sequence lock around 32 floats: odd while they are being written. A reader that sees the same even number before and after its reads has a
 // whole snapshot, if the float loads stay between the two loads of the number. The recompiler loads such long runs of floats plainly, with one
 // barrier behind them: this is the test of that barrier.
+// The writer rests between two snapshots. Under qemu, which computes floats in software, the reader needs longer rests to get a snapshot at all (run.py).
+#ifndef QUIET
+#define QUIET 1
+#endif
+#define REST(i) for (u64 w = (32 + ((i) & 127)) * QUIET; w; --w) __builtin_ia32_pause()
 static struct { volatile u64 seq; char pad0[120]; volatile float f[32]; } lockbox __attribute__((aligned(128)));
 static volatile u64 boxDone; static u64 torn;
 #define F1(k) { const float e_ = lockbox.f[k] - want; d += e_ * e_; }
@@ -108,7 +113,7 @@ static void snapshots(u64 id) {
   if (id == 0) {
     for (u64 i = 1; !boxDone; i = i % 8000000 + 1) {   // (a float holds these exactly)
       lockbox.seq = 2 * i - 1; for (int k = 31; k >= 0; --k) lockbox.f[k] = (float)i;
-      lockbox.seq = 2 * i; for (u64 w = 32 + (i & 127); w; --w) __builtin_ia32_pause();
+      lockbox.seq = 2 * i; REST(i);
     }
   } else {
     u64 bad = 0, taken = 0;
@@ -133,7 +138,7 @@ static void vector_snapshots(u64 id) {
     for (u32 i = 1; !vectorDone; ++i) {
       const V4 x = {i, i, i, i}; const u64 even = (u64)i << 1;
       vectorBox.seq = even - 1; vectorBox.v[7] = x; vectorBox.v[6] = x; vectorBox.v[5] = x; vectorBox.v[4] = x; vectorBox.v[3] = x; vectorBox.v[2] = x; vectorBox.v[1] = x; vectorBox.v[0] = x;
-      vectorBox.seq = even; for (u64 w = 32 + (i & 127); w; --w) __builtin_ia32_pause();
+      vectorBox.seq = even; REST(i);
     }
   } else {
     u64 bad = 0, taken = 0;
