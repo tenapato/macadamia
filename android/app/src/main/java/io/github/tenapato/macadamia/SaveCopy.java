@@ -234,7 +234,7 @@ class SaveCopy {
         }
         Contents c = new Contents();
         String[] lines = new String(text, StandardCharsets.UTF_8).split("\n");
-        if (!lines[0].startsWith(HEAD)) throw new Problem("This is not a copy of saves made by Macadamia.");
+        if (lines.length == 0 || !lines[0].startsWith(HEAD)) throw new Problem("This is not a copy of saves made by Macadamia.");
         if (!lines[0].equals(HEAD + FORMAT)) throw new Problem("This copy was made by a newer version of Macadamia. Update the app first.");
         try {
             for (int i = 1; i < lines.length; ++i) {

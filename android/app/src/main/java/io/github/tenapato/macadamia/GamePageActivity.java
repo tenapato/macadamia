@@ -156,7 +156,14 @@ public class GamePageActivity extends BaseActivity {
 
     // ---- play -------------------------------------------------------------------------------------
 
+    private boolean savesBusy() {
+        if (!GameSaves.busy()) return false;
+        Toast.makeText(this, "Wait for the save copy or restore to finish, then press Play.", Toast.LENGTH_LONG).show();
+        return true;
+    }
+
     private void play() {
+        if (savesBusy()) return;
         play.setEnabled(false);
         play.setText("Preparing…");
         new Thread(() -> {
@@ -176,6 +183,7 @@ public class GamePageActivity extends BaseActivity {
                     showText("The game could not be prepared", message);
                     return;
                 }
+                if (isDestroyed() || savesBusy()) return;
                 Library.notePlayed(this, game);
                 startActivity(new Intent(this, GameActivity.class).putExtra("game", game.dir.getPath())
                         .putExtra("prepared", Library.preparedDir(this, game).getPath()));

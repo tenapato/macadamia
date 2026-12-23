@@ -130,6 +130,11 @@ final class GameSaves {
         return false;
     }
 
+    // Called on the UI thread before preparation and again before starting the game.
+    static boolean busy() {
+        return busy;
+    }
+
     private boolean refuse() {
         if (busy) return true;
         if (!gameRuns()) return false;
@@ -237,13 +242,11 @@ final class GameSaves {
     /** The copy is made in the app's own folder first, and read again where the player wants it: it may be all that is left of the saves one day. */
     private String copyTo(Uri uri) throws IOException {
         File made = new File(page.getCacheDir(), "saves.zip");
-        boolean begun = false;
         try {
             try (OutputStream out = new FileOutputStream(made)) {
                 saves(page, game).write(out, game.title);
             }
             boolean same = false;
-            begun = true;
             try {
                 try (InputStream in = new FileInputStream(made); OutputStream out = page.getContentResolver().openOutputStream(uri, "wt")) {
                     if (out == null) throw new IOException("no stream");
@@ -258,9 +261,10 @@ final class GameSaves {
             if (!same) throw new SaveCopy.Problem("The file could not be written completely. The place you chose may be full, or not let apps write there. Try another one.");
             return "The saves are copied";
         } catch (IOException | RuntimeException e) {
-            // Not half a copy, or the empty file of the picker. But the player can also have picked an older copy: that stays until it is written to.
+            // A provider can refuse to open an existing document or fail on read-back.
+            // Only remove an empty placeholder. A nonempty document may still be a good backup.
             try {
-                if (begun || isEmpty(uri)) DocumentsContract.deleteDocument(page.getContentResolver(), uri);
+                if (isEmpty(uri)) DocumentsContract.deleteDocument(page.getContentResolver(), uri);
             } catch (IOException | RuntimeException x) {
                 Log.w(GameActivity.TAG, "delete " + uri, x);
             }

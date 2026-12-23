@@ -166,6 +166,7 @@ public class SaveCopyTest {
         problem("another game", () -> new SaveCopy(user, ID).inspect(new ByteArrayInputStream(other)));
         problem("not a copy", () -> restore(new SaveCopy(user, ID), zip("readme.txt", "hello")));
         problem("not a copy", () -> restore(new SaveCopy(user, ID), zip(SaveCopy.LIST, "hello")));
+        problem("not a copy", () -> restore(new SaveCopy(user, ID), zip(SaveCopy.LIST, "\n")));
         problem("newer version", () -> restore(new SaveCopy(user, ID), zip(SaveCopy.LIST, "Macadamia saves 2\n")));
         String head = "Macadamia saves 1\ngame " + ID + "\n", file = "savedata/1/" + ID + "/S/x", hash = SaveCopy.hash(new ByteArrayInputStream("hello".getBytes()));
         String good = head + "file " + hash + " 5 1000 " + file + "\n";
