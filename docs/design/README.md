@@ -7,7 +7,7 @@ Choose **Settings → Interface color**. Mint is the default. A check marks the 
 | ![Mint library](mint.png) | ![Amber library](amber.png) |
 | ![Interface color in Settings](options.png) | ![Game details](detail.png) |
 
-These are Android views rendered with Robolectric at 864 × 486 dp, with fictional titles and original artwork. The production library loads the player's own covers and backgrounds.
+These screenshots were taken on an AYN Thor running Android 13 at 1920 × 1080. The isolated preview build used fictional titles and original artwork. The production library loads the player's own covers and backgrounds.
 
 ## Interaction
 
@@ -33,4 +33,8 @@ Use 40 sp for the featured title, 28–30 sp for page headings, 19 sp for sectio
 
 Run `android/gradlew -p android :app:testReleaseUnitTest` with the Android SDK and JDK configured. The appearance test checks the fresh default, both choices, reopening Settings, and 48 dp minimum targets. Secondary text on a solid surface measures 7.83∶1 in Mint and 7.42∶1 in Amber. Action labels measure 11.34∶1 and 10.11∶1 respectively.
 
-Still to verify on AYN Thor: physical controller navigation, touch, enlarged text, focus over varied artwork, live import states and the launcher's light, dark and themed icon masks.
+On the Thor, the [empty library](empty.png) opened in Mint. The test app kept Amber after a restart and kept Mint after switching back and restarting again. Both choices and their labels fit at [135% system text size](settings-large.png). The original 100% scale was restored. Quickstep reported a Recents activity crash during the font changes.
+
+With four sample games, tapping a cover selected it, tapping again opened details, and Back restored the selection. Switching palettes kept the same cover selected. Unsupported games disabled Play. The sun shadows switch, canceling removal and backing out of the file picker also worked. The [focused cover](focus.png) had a visible outline.
+
+Still to verify on AYN Thor are all physical controller paths, enlarged text on the remaining screens, live package import progress and errors, and launcher masks on light and dark backgrounds.

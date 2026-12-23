@@ -210,8 +210,9 @@ public class HomeActivity extends BaseActivity {
         brand.setScaleType(ImageView.ScaleType.FIT_START);
         boolean narrow = top.getOrientation() == LinearLayout.VERTICAL;
         top.addView(brand, new LinearLayout.LayoutParams(narrow ? MATCH_PARENT : 0, dp(42), narrow ? 0 : 1));
+        List<Library.Game> games = Library.games(this);
         LinearLayout controls = actions(320);
-        add = button("+  Add game", false, v -> startActivityForResult(
+        add = button("+  Add game", games.isEmpty(), v -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_PKG));
         add.setEnabled(Importer.job == null || Importer.job.finished);
         settings = button("Settings", false, v -> startActivity(new Intent(this, SettingsActivity.class)));
@@ -221,18 +222,21 @@ public class HomeActivity extends BaseActivity {
         page.addView(top);
         if (!add.isEnabled()) page.addView(importing());
 
-        List<Library.Game> games = Library.games(this);
         if (games.isEmpty()) {
             if (add.isEnabled()) {
                 LinearLayout empty = column();
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(dp(12), dp(24), dp(12), dp(24));
-                empty.addView(text("No games yet", 28, colors.text, true));
+                TextView heading = text("No games yet", 28, colors.text, true);
+                heading.setGravity(Gravity.CENTER);
+                empty.addView(heading);
                 TextView help = text("Choose a .pkg file from your own PS4 dump. Macadamia unpacks it on this device.\nUninstalling Macadamia deletes the games in its library.", 16, colors.secondary, false);
                 help.setGravity(Gravity.CENTER);
                 empty.addView(help);
                 controls.removeView(add);
-                empty.addView(add);
+                LinearLayout.LayoutParams centered = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+                centered.topMargin = dp(16);
+                empty.addView(add, centered);
                 page.addView(empty, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1));
             }
             setContentView(root);
