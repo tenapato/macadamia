@@ -82,6 +82,9 @@ public:
                           bool use_resolved = false);
 
     /// sotc: the pipeline lookups of the draws and dispatches alone (command processor thread).
+    /// macadamia: SOTC_GUEST_SYNC: how often the game had waited when it issued the next operation.
+    void GuestSync(u64 sequence);
+    u64 guest_sync_seen{};
     const Pipeline* LookupGraphicsPipeline(u16 vertex_sgpr_offset, u16 instance_sgpr_offset);
     /// sotc: the register-only test of FilterDraw: true when it will not record the draw. With
     /// the draw thread the command processor then skips the pipeline lookup (a pipeline for
