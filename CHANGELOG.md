@@ -2,6 +2,15 @@
 
 Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
+## 0.8.0
+
+**Keep your saves when you uninstall the app.**
+
+- **Save a copy** on a game's page writes all of its saves to one file, where you choose. Uninstalling Macadamia deletes the saves inside it, but not that file.
+- **Restore** puts them back, also after installing the app again: add the game, open its page and pick the file. It replaces the saves the game has then, after asking you.
+- A damaged file, a file of another game or a full device does not touch the saves you have. A restore that is cut off is finished, or undone, before the game starts.
+- The page shows when the game last saved. Close the game before you copy or restore its saves.
+
 ## 0.5.0
 
 **Add games from inside the app, and a little more speed.**

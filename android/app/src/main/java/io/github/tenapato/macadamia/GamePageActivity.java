@@ -27,6 +27,7 @@ public class GamePageActivity extends BaseActivity {
     private Settings settings;
     private Library.Game game;
     private Button play;
+    private GameSaves saves;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -41,6 +42,18 @@ public class GamePageActivity extends BaseActivity {
         }
         build();
         if (state == null && getIntent().getBooleanExtra(PLAY, false) && game.supported()) play();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (saves != null) saves.refresh();   // the game may have saved
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (saves != null && result == RESULT_OK) saves.picked(request, data);
     }
 
     private void build() {
@@ -88,6 +101,10 @@ public class GamePageActivity extends BaseActivity {
         }
         row.addView(button("Remove", v -> remove()));
         page.addView(row);
+        if (game.supported()) {
+            saves = new GameSaves(this, game);
+            page.addView(saves.view());
+        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -145,6 +162,7 @@ public class GamePageActivity extends BaseActivity {
         new Thread(() -> {
             String error = null;
             try {
+                GameSaves.recover(this, game);
                 Library.prepare(this, game);
             } catch (IOException e) {
                 error = e.getMessage();
