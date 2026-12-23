@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.tenapato.macadamia;
 
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
 /**
  * The first screen: the games. Also the way in from outside: a shortcut on the home screen (GAME) and the test scripts
@@ -37,7 +43,8 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state == null) {
+        if (state != null) selectedId = state.getString("selected");
+        else {
             start(getIntent());
             new Thread(() -> ShortcutActivity.refresh(this), "shortcuts").start();
         }
@@ -52,16 +59,17 @@ public class HomeActivity extends BaseActivity {
     @Override
     public void onConfigurationChanged(Configuration changed) {
         super.onConfigurationChanged(changed);
-        showLibrary();   // another width, another number of columns
+        showLibrary();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        loadPalette();
         if (Importer.job == null) Importer.cleanUp(this);
         Importer.listener = this::importChanged;
-        importChanged();
-        showLibrary();   // a game may have been added, or played
+        if (Importer.job != null && Importer.job.finished) importChanged();
+        else showLibrary();   // a game may have been added, or played
     }
 
     @Override
@@ -95,7 +103,7 @@ public class HomeActivity extends BaseActivity {
         String question = "Version " + pkg.version + ", " + pkg.id + ". It takes about " + Importer.gb(pkg.size) + " and a minute or more.";
         if (Library.game(this, pkg.id) != null) question += "\n\nThis game is in your library already: the copy there is replaced. Your saves stay.";
         if (!Arrays.asList(GameLocator.SERIALS).contains(pkg.id)) question += "\n\nMacadamia cannot run this game yet.";
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Add " + pkg.title + "?").setMessage(question)
+        dialog().setTitle("Add " + pkg.title + "?").setMessage(question)
                 .setIcon(pkg.cover == null ? null : new BitmapDrawable(getResources(), pkg.cover))
                 .setNegativeButton("Cancel", null).setPositiveButton("Add", (d, w) -> {
                     Importer.start(this, pkg, uri);
@@ -106,10 +114,11 @@ public class HomeActivity extends BaseActivity {
     private View importing() {
         LinearLayout holder = column();
         LinearLayout card = card(holder, "Adding " + Importer.job.pkg.title);
-        progress = text("", 15, DIM, false);
+        progress = text("", 15, colors.secondary, false);
         card.addView(progress);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        bar.setIndeterminateTintList(ColorStateList.valueOf(colors.accent));
+        bar.setProgressTintList(ColorStateList.valueOf(colors.accent));
         card.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(button("Cancel", v -> {
             v.setEnabled(false);
@@ -155,89 +164,212 @@ public class HomeActivity extends BaseActivity {
         if (id != null) startActivity(new Intent(this, GamePageActivity.class).putExtra(GamePageActivity.ID, id).putExtra(GamePageActivity.PLAY, true));
     }
 
+    private String selectedId;
+    private View add, settings;
+    private final ExecutorService images = Executors.newFixedThreadPool(2);
+    private volatile Shelf shelf;
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("selected", selectedId);
+    }
+
+    @Override
+    protected void onDestroy() {
+        shelf = null;
+        images.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public boolean onKeyDown(int key, KeyEvent event) {
+        View target = key == KeyEvent.KEYCODE_BUTTON_X ? add : key == KeyEvent.KEYCODE_BUTTON_Y ? settings : null;
+        if (target == null) return super.onKeyDown(key, event);
+        if (target.isEnabled() && event.getRepeatCount() == 0) target.performClick();
+        return true;
+    }
+
     private void showLibrary() {
+        shelf = null;
+        FrameLayout root = new FrameLayout(this);
+        ImageView art = backdrop(root);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        keepClear(scroll);
+        root.addView(scroll);
         LinearLayout page = column();
-        page.setPadding(dp(32), dp(20), dp(32), dp(32));
-        LinearLayout top = new LinearLayout(this);
+        page.setPadding(dp(24), dp(8), dp(24), dp(16));
+        scroll.addView(page);
+
+        LinearLayout top = actions(510);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(text("Macadamia", 30, TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        View add = button("Add game", v -> startActivityForResult(
+        ImageView brand = new ImageView(this);
+        brand.setImageResource(R.drawable.macadamia);
+        brand.setContentDescription("Macadamia");
+        brand.setScaleType(ImageView.ScaleType.FIT_START);
+        boolean narrow = top.getOrientation() == LinearLayout.VERTICAL;
+        top.addView(brand, new LinearLayout.LayoutParams(narrow ? MATCH_PARENT : 0, dp(42), narrow ? 0 : 1));
+        LinearLayout controls = actions(320);
+        add = button("+  Add game", false, v -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_PKG));
         add.setEnabled(Importer.job == null || Importer.job.finished);
-        View settings = button("Settings", v -> startActivity(new Intent(this, SettingsActivity.class)));
-        LinearLayout.LayoutParams plain = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        LinearLayout.LayoutParams spaced = new LinearLayout.LayoutParams(plain);
-        spaced.rightMargin = dp(12);
-        top.addView(add, spaced);
-        top.addView(settings, plain);
+        settings = button("Settings", false, v -> startActivity(new Intent(this, SettingsActivity.class)));
+        controls.addView(add);
+        controls.addView(settings);
+        top.addView(controls);
         page.addView(top);
-        if (Importer.job != null && !Importer.job.finished) page.addView(importing());
+        if (!add.isEnabled()) page.addView(importing());
 
         List<Library.Game> games = Library.games(this);
         if (games.isEmpty()) {
-            LinearLayout empty = card(page, "No games yet");
-            empty.addView(text("Press Add game and pick the package (.pkg) of a game that you dumped from your own PS4. Macadamia unpacks it here, on the device.\n\n"
-                    + "Uninstalling Macadamia deletes the games in its library.", 15, DIM, false));
-            show(page);
-            add.requestFocus();
+            if (add.isEnabled()) {
+                LinearLayout empty = column();
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(12), dp(24), dp(12), dp(24));
+                empty.addView(text("No games yet", 28, colors.text, true));
+                TextView help = text("Choose a .pkg file from your own PS4 dump. Macadamia unpacks it on this device.\nUninstalling Macadamia deletes the games in its library.", 16, colors.secondary, false);
+                help.setGravity(Gravity.CENTER);
+                empty.addView(help);
+                controls.removeView(add);
+                empty.addView(add);
+                page.addView(empty, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1));
+            }
+            setContentView(root);
+            (add.isEnabled() ? add : settings).requestFocus();
             return;
         }
-        int cell = dp(176), gap = dp(16);
-        GridLayout grid = new GridLayout(this);
-        grid.setClipChildren(false);
-        page.setClipChildren(false);
-        page.setClipToPadding(false);
-        grid.setColumnCount(Math.max(1, (getResources().getDisplayMetrics().widthPixels - dp(64) + gap) / (cell + gap)));
-        for (Library.Game g : games) {
-            GridLayout.LayoutParams p = new GridLayout.LayoutParams();
-            p.width = cell;
-            p.setMargins(0, dp(16), gap, 0);
-            grid.addView(tile(g, cell), p);
-        }
-        page.addView(grid);
-        show(page);
-        grid.getChildAt(0).requestFocus();
+
+        shelf = new Shelf(games, art);
+        shelf.populate(page);
+        TextView hints = text("D-pad  Move       A  Details       X  Add game       Y  Settings", 14, colors.secondary, false);
+        hints.setGravity(Gravity.END);
+        hints.setPadding(0, dp(12), 0, 0);
+        page.addView(hints);
+        setContentView(root);
+        shelf.select(shelf.index);
+        View current = shelf.tiles.getChildAt(shelf.index);
+        current.requestFocus();
+        current.post(() -> current.requestRectangleOnScreen(new android.graphics.Rect(0, 0, current.getWidth(), current.getHeight()), true));
     }
 
-    private View tile(Library.Game game, int size) {
-        LinearLayout tile = column();
-        tile.setClipChildren(false);   // the selected one is a little larger
-        FrameLayout frame = new FrameLayout(this);
-        frame.setBackground(rounded(CARD));
-        frame.setClipToOutline(true);
-        ImageView cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        frame.addView(cover, new FrameLayout.LayoutParams(size, size));
-        TextView letter = text(game.title.substring(0, 1), 64, 0xff5a473c, true);   // until there is a cover
-        letter.setGravity(Gravity.CENTER);
-        frame.addView(letter, 0, new FrameLayout.LayoutParams(size, size));
-        if (!game.supported()) cover.setAlpha(0.35f);
-        tile.addView(frame);
+    /** A new shelf invalidates pending artwork loads when the library or palette changes. */
+    private final class Shelf {
+        final List<Library.Game> games;
+        final ImageView art;
+        final LinearLayout tiles = new LinearLayout(HomeActivity.this);
+        final TextView count = text("", 15, colors.secondary, true);
+        final TextView title = text("", 40, colors.text, true);
+        final TextView status = text("", 16, colors.accent, true);
+        volatile int index;
 
-        TextView title = text(game.title, 15, TEXT, true);
-        title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setPadding(dp(2), dp(8), dp(2), 0);
-        tile.addView(title);
-        TextView state = text(game.supported() ? "Experimental" : "Not supported yet", 13, game.supported() ? ACCENT : DIM, false);
-        state.setPadding(dp(2), dp(2), dp(2), 0);
-        tile.addView(state);
+        Shelf(List<Library.Game> games, ImageView art) {
+            this.games = games;
+            this.art = art;
+        }
 
-        tile.setFocusable(true);
-        tile.setDefaultFocusHighlightEnabled(false);   // the ring below instead
-        tile.setClickable(true);
-        tile.setContentDescription(game.title + ", " + state.getText());
-        tile.setOnClickListener(v -> startActivity(new Intent(this, GamePageActivity.class).putExtra(GamePageActivity.ID, game.id)));
-        tile.setOnFocusChangeListener((v, focused) -> {
+        void populate(LinearLayout page) {
+            Configuration config = getResources().getConfiguration();
+            LinearLayout hero = column();
+            hero.setPadding(dp(6), dp(24), 0, dp(24));
+            hero.setGravity(Gravity.CENTER_VERTICAL);
+            title.setTypeface(Typeface.create("sans-serif-black", Typeface.ITALIC));
+            title.setAllCaps(true);
+            title.setLetterSpacing(-0.03f);
+            title.setPadding(0, dp(6), dp(6), dp(6));
+            hero.addView(count);
+            hero.addView(title);
+            hero.addView(status);
+            int width = config.screenWidthDp;
+            boolean narrow = width < 560 || config.fontScale > 1.25f;
+            if (narrow) art.setAlpha(0.26f);
+            page.addView(hero, new LinearLayout.LayoutParams(narrow ? MATCH_PARENT : dp(width / 2 - 24), WRAP_CONTENT, 1));
+            HorizontalScrollView strip = new HorizontalScrollView(HomeActivity.this);
+            strip.setHorizontalScrollBarEnabled(false);
+            strip.setFocusable(false);
+            strip.addView(tiles);
+            page.addView(strip);
+            int size = dp(Math.min(124, Math.max(76, width / 8)));
+            int initial = 0;
+            for (int i = 0; i < games.size(); i++) {
+                if (games.get(i).id.equals(selectedId)) initial = i;
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
+                p.rightMargin = dp(10);
+                tiles.addView(tile(i, size), p);
+            }
+            index = initial;
+        }
+
+        private View tile(int i, int size) {
+            Library.Game game = games.get(i);
+            FrameLayout tile = new FrameLayout(HomeActivity.this);
+            tile.setBackground(rounded(colors.surface));
+            tile.setClipToOutline(true);
+            tile.setPadding(dp(5), dp(5), dp(5), dp(5));
+            tile.setFocusable(true);
+            tile.setDefaultFocusHighlightEnabled(false);
+            tile.setForegroundGravity(Gravity.FILL);
+            tile.setContentDescription(game.title + (game.supported() ? ", experimental" : ", not supported yet"));
+            TextView letter = text(game.title.substring(0, game.title.offsetByCodePoints(0, 1)), 32, colors.secondary, true);
+            letter.setGravity(Gravity.CENTER);
+            tile.addView(letter);
+            ImageView cover = new ImageView(HomeActivity.this);
+            cover.setBackground(rounded(0));
+            cover.setClipToOutline(true);
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            tile.addView(cover);
+            tile.setOnClickListener(v -> {
+                if (index != i) select(i);
+                else startActivity(new Intent(HomeActivity.this, GamePageActivity.class).putExtra(GamePageActivity.ID, game.id));
+            });
+            tile.setOnFocusChangeListener((v, focused) -> {
+                if (focused && index != i) select(i);
+                decorate(v);
+            });
+            images.execute(() -> {
+                if (shelf != this) return;
+                Bitmap bitmap = game.cover(size);
+                if (bitmap != null) runOnUiThread(() -> {
+                    if (shelf == this) {
+                        letter.setVisibility(View.GONE);
+                        cover.setImageBitmap(bitmap);
+                    }
+                });
+            });
+            return tile;
+        }
+
+        void decorate(View tile) {
             GradientDrawable ring = rounded(0);
-            if (focused) ring.setStroke(dp(4), 0xffffffff);
-            frame.setForeground(ring);
-            frame.animate().scaleX(focused ? 1.03f : 1).scaleY(focused ? 1.03f : 1).setDuration(120);
-        });
-        new Thread(() -> {
-            Bitmap b = game.cover(size);
-            if (b != null) runOnUiThread(() -> cover.setImageBitmap(b));
-        }, "cover").start();
-        return tile;
+            if (tile.isSelected()) ring.setStroke(dp(tile.hasFocus() ? 4 : 3), colors.accent);
+            tile.setForeground(ring);
+        }
+
+        void select(int next) {
+            View old = tiles.getChildAt(index);
+            old.setSelected(false);
+            decorate(old);
+            index = next;
+            View selected = tiles.getChildAt(next);
+            selected.setSelected(true);
+            decorate(selected);
+            Library.Game game = games.get(next);
+            selectedId = game.id;
+            count.setText("Library   /   " + (next + 1) + " of " + games.size());
+            title.setText(game.title);
+            status.setText(game.supported() ? "●  Experimental" : "○  Not supported yet");
+            status.setTextColor(game.supported() ? colors.accent : colors.secondary);
+            art.setImageDrawable(null);
+            int width = getResources().getDisplayMetrics().widthPixels;
+            images.execute(() -> {
+                if (shelf != this || next != index) return;
+                Bitmap b = game.background(width);
+                if (b == null) b = game.cover(width / 2);
+                Bitmap picture = b;
+                runOnUiThread(() -> {
+                    if (shelf == this && index == next) art.setImageBitmap(picture);
+                });
+            });
+        }
     }
 }

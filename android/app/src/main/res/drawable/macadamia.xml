@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="220dp" android:height="44dp"
+    android:viewportWidth="1280" android:viewportHeight="256">
+    <path android:fillColor="#FFEDC8" android:pathData="M28 135A101 101 0 1 1 228 135L178 85 128 135 78 85Z"/>
+    <path android:fillColor="#FFB55B" android:pathData="M12 134L48 170 78 140 128 190 178 140 208 170 244 134A117 117 0 0 1 12 134Z"/>
+    <group android:translateX="290" android:translateY="88" android:scaleX="3.35" android:scaleY="3.35">
+    <group android:translateX="0"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M0 32V11C0-1 14-4 19.5 3 26-4 39-1 39 11V32H30V12C30 7 24 7 24 12V32H15V12C15 7 9 7 9 12V32Z"/></group>
+    <group android:translateX="42"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/></group>
+    <group android:translateX="75"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M29 8 21 12C18 5 9 7 9 16S18 27 21 20L29 24C22 39 0 33 0 16S22-7 29 8Z"/></group>
+    <group android:translateX="107"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/></group>
+    <group android:translateX="140"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M21 3V-10H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/></group>
+    <group android:translateX="173"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/></group>
+    <group android:translateX="206"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M0 32V11C0-1 14-4 19.5 3 26-4 39-1 39 11V32H30V12C30 7 24 7 24 12V32H15V12C15 7 9 7 9 12V32Z"/></group>
+    <group android:translateX="248"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M0 0H10V32H0ZM0-8a5 5 0 1 0 10 0 5 5 0 1 0-10 0"/></group>
+    <group android:translateX="261"><path android:fillColor="#FFF0D8" android:fillType="evenOdd" android:pathData="M21 3V0H30V32H21V29C14 36 0 31 0 16S14-4 21 3ZM9 16C9 26 21 26 21 16S9 6 9 16Z"/></group>
+    </group>
+</vector>
