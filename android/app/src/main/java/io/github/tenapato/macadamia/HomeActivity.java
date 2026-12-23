@@ -138,6 +138,7 @@ public class HomeActivity extends BaseActivity {
         showLibrary();
         if (j.error != null) showText("The game was not added", j.error);
         else if (!j.cancelled) Toast.makeText(this, j.pkg.title + " is in your library", Toast.LENGTH_LONG).show();
+        new Thread(() -> ShortcutActivity.refresh(this), "shortcuts").start();   // an icon it had before works again
     }
 
     // ---- the library ------------------------------------------------------------------------------
