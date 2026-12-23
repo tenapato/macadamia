@@ -12,6 +12,13 @@ Newest first. Each section is also the text of that version's GitHub release, wh
 - Your player name, typed text, the names of your controllers, folders outside the app and addresses are taken out of the logs. The picture can be left out.
 - The last lines before the game stops itself are no longer lost, and the checks in Settings no longer replace the game's log.
 
+## 0.5.1
+
+- A little faster (1-2 % in front of the Shrine): the graphics chip now waits only where the game itself asks for it. Before, it waited whenever two jobs shared a block of memory. That halves the renderer's waits, from about 620 to 310 per frame. (PAT-120)
+- The app uses [Macadamia Turnip 1.0.0](https://github.com/tenapato/macadamia-turnip), its graphics driver, which now has its own open-source repository. The driver itself has not changed.
+
+**Known problem:** after "Quit Game", the title menu does not offer to continue your game. Choosing "New Game" there may overwrite your progress. Close the app and start it again instead: it loads your save by itself.
+
 ## 0.5.0
 
 **Add games from inside the app, and a little more speed.**
