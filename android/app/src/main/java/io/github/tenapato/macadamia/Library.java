@@ -185,6 +185,11 @@ final class Library {
         return last;
     }
 
+    /** When this game was started last, 0 for never. */
+    static long started(Context ctx, String id) {
+        return played(ctx).getLong(id, 0);
+    }
+
     static void notePlayed(Context ctx, Game game) {
         played(ctx).edit().putLong(game.id, System.currentTimeMillis()).apply();
     }

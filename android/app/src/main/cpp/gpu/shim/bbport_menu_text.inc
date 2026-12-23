@@ -230,5 +230,7 @@ static const MenuText kMenuText[] = {
     {"CONTROLES", "CONTROLES", "控制", "컨트롤", "УПРАВЛЕНИЕ"},
     {"MAIS", "MÁS", "更多", "더 보기", "ЕЩЁ"},
     {"• Toque numa opção para ver e escolher os valores (no controle: ◀ ▶ trocam direto)", "• Toca una opción para ver y elegir sus valores (en el mando: ◀ ▶ cambian directo)", "• 点击选项查看并选择数值（手柄：◀ ▶ 直接切换）", "• 옵션을 눌러 값을 보고 고르세요 (컨트롤러: ◀ ▶로 바로 변경)", "• Нажмите на пункт, чтобы выбрать значение (на геймпаде ◀ ▶ меняют сразу)"},
+    {"Relatar um problema", "Informar de un problema", "报告问题", "문제 신고", "Сообщить о проблеме"},
+    {"Salvar um relatório", "Guardar un informe", "保存报告", "보고서 저장", "Сохранить отчёт"},
 };
 // clang-format on

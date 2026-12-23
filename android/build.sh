@@ -54,7 +54,7 @@ scripts/licenses.sh app $pre/assets/licenses
 } > $pre/assets/licenses.txt
 
 android/make-keystore.sh
-android/gradlew -p android --console=plain -q assembleRelease
+android/gradlew -p android --console=plain -q testReleaseUnitTest assembleRelease
 apk=android/app/build/outputs/apk/release/app-release.apk
 ls -l $apk
 [[ ${1-} != --install ]] || adb install -r $apk

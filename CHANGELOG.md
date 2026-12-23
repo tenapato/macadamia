@@ -2,6 +2,16 @@
 
 Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
+## 0.9.0
+
+**Report a problem from inside the app.**
+
+- **Save a report** makes one file about a game that stopped or looks wrong: the logs, the versions of the app and the graphics driver, the device and, while the game runs, a picture. You see everything in it first. It stays on your device until you share it or save it.
+- A game's page says when the game stopped by itself, and why: a crash, no memory left, or an error.
+- In the game, open the menu (L3 + R3, or swipe from the left edge) and choose **Report a problem**. The game waits while you look at the report.
+- Your player name, typed text, the names of your controllers, folders outside the app and addresses are taken out of the logs. The picture can be left out.
+- The last lines before the game stops itself are no longer lost, and the checks in Settings no longer replace the game's log.
+
 ## 0.5.0
 
 **Add games from inside the app, and a little more speed.**

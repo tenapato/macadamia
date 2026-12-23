@@ -13,6 +13,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <pthread.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <jni.h>
 
@@ -96,6 +97,7 @@ void LogLines(const std::string& text) {
 // The SotC-PC runtime reports through printf/stderr: send both to logcat (tag SotC-RT) and to
 // user/last_run.log (the launcher's "last session" report; logcat's ring buffer is small).
 FILE* g_run_log = nullptr;
+int g_run_log_pipe = -1;
 
 void* StdioPump(void* arg) {
     const int fd = static_cast<int>(reinterpret_cast<intptr_t>(arg));
@@ -118,6 +120,20 @@ void* StdioPump(void* arg) {
     return nullptr;
 }
 
+}  // namespace
+
+// macadamia: the last lines before the process ends itself say why ("STOP: ..."), and a report needs them (Report.java): gives StdioPump the time to
+// write them. At most a fifth of a second. Also called where the process ends without exit() (assert.cpp, runtime_kernel.c).
+extern "C" void sotc_drain_log() {
+    if (g_run_log_pipe < 0) return;
+    fflush(stdout);
+    int waiting = 0;
+    for (int i = 0; i < 100 && ioctl(g_run_log_pipe, FIONREAD, &waiting) == 0 && waiting > 0; ++i) usleep(2000);
+    usleep(5000);  // what was read last is on its way to the file
+}
+
+namespace {
+
 void RedirectStdio(const std::string& log_path) {
     static bool done = false;
     if (done) return;
@@ -125,6 +141,8 @@ void RedirectStdio(const std::string& log_path) {
     g_run_log = fopen(log_path.c_str(), "w");
     int fds[2];
     if (pipe(fds) != 0) return;
+    g_run_log_pipe = fds[0];
+    atexit(sotc_drain_log);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
     dup2(fds[1], STDOUT_FILENO);
@@ -194,7 +212,7 @@ ANativeWindow* CurrentNativeWindow(SDL_Window* window) {
 int main(int argc, char* argv[]) {
     Args args = ParseArgs(argc, argv);
     LOGI("SotC-Android M0 starting");
-    if (!args.external_dir.empty()) RedirectStdio(args.external_dir + "/user/last_run.log");
+    if (!args.external_dir.empty()) RedirectStdio(args.external_dir + (args.checks.empty() ? "/user/last_run.log" : "/user/last_checks.log"));  // the checks keep the game's log
     // The PS4 address window, before SDL and the GPU driver map anything (runtime_memory.c).
     runtime_memory_reserve();
 

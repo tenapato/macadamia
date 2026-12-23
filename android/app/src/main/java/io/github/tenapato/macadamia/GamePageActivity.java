@@ -27,6 +27,7 @@ public class GamePageActivity extends BaseActivity {
     private Settings settings;
     private Library.Game game;
     private Button play;
+    private LinearLayout report;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -88,6 +89,8 @@ public class GamePageActivity extends BaseActivity {
         }
         row.addView(button("Remove", v -> remove()));
         page.addView(row);
+        report = column();
+        page.addView(report);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -109,6 +112,17 @@ public class GamePageActivity extends BaseActivity {
                 }
             });
         }, "art").start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (report != null) ReportOffer.show(this, report, game.id, about());   // back from the game, or it stopped
+    }
+
+    /** The game in one line, for a report. */
+    private String about() {
+        return game.title + ", " + game.id + (game.version.isEmpty() ? "" : ", version " + game.version);
     }
 
     private String shadowsLabel() {
@@ -159,7 +173,7 @@ public class GamePageActivity extends BaseActivity {
                     return;
                 }
                 Library.notePlayed(this, game);
-                startActivity(new Intent(this, GameActivity.class).putExtra("game", game.dir.getPath())
+                startActivity(new Intent(this, GameActivity.class).putExtra("game", game.dir.getPath()).putExtra(ReportActivity.GAME, about())
                         .putExtra("prepared", Library.preparedDir(this, game).getPath()));
             });
         }, "prepare").start();

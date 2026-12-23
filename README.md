@@ -18,6 +18,8 @@ The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The a
 
 The app opens on a library of your games. To add one, tap **Add game** and pick the PKG of your own dump: the app unpacks it into its folder, and you can leave the app while it works. Packages straight from the store are encrypted and cannot be opened. You can also copy an unpacked folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes the games in it, but not your PKG.
 
+When a game stops, its page offers **Save a report**; when it looks wrong, open the menu in the game (L3 + R3) and choose **Report a problem**. Both make one file with the logs, the versions, the device and, while the game runs, a picture. You see what is in it first, and the app sends nothing by itself.
+
 Work happens on `feat/...` branches. Every merge into `main` that changes the app is published by itself as a pre-release. The version marked **Latest** was also tested on a device. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
 ## Build and test the recompiler
