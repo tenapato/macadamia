@@ -5,10 +5,12 @@
 | `compiler/` | [Bloodborne Android Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool) by ducvd89 and contributors, imported with its history | `6ebb33b` | GPL-3.0-or-later with section 7 terms ([ADDITIONAL_TERMS.md](../compiler/ADDITIONAL_TERMS.md)); third-party parts in [NOTICES](../compiler/NOTICES) |
 | `compiler/src` (five fixes) | [ds3-recomp](https://github.com/Lazaer-YZY/ds3-recomp) by Lazaer-YZY, `patches/rebuild-tool/0001`–`0005` | `0b962d1` | GPL-3.0-or-later |
 | `android/` | [ShadowOfTheColossus-Android](https://github.com/AjncSystem/ShadowOfTheColossus-Android) by AjncSystem and contributors, with code of shadPS4 and SotC-PC (`gpu/VENDOR.txt`, `runtime/VENDOR.txt`) | `682117c` | GPL-2.0-or-later |
+| `android/app/src/main/cpp/gpu/third_party/` | Libraries copied by the project above: AMD's register headers (`gcn`), AMD FSR headers (`amd-fsr-sdk`), DejaVu Sans (`fonts`), half, Dear ImGui, magic_enum, miniz, the RenderDoc API header, sirit with SPIRV-Headers, stb | as in the project above | each its own, in its folder or file header |
 | `android/externals/` | Submodules at the commits the project above uses | see `git submodule status` | each its own, collected by `scripts/licenses.sh` |
 | `android/turnip/` (downloaded by `android/fetch-turnip.sh`) | [Macadamia Turnip](https://github.com/tenapato/macadamia-turnip): Mesa `fdae82f` with two patches by AjncSystem | `v1.0.0` | MIT |
 | `android/pkg-tool/` (downloaded by `android/build-pkg-tool.sh`) | [ps4-pkg-tools](https://github.com/xXJSONDeruloXx/ps4-pkg-tools), shadPS4's package code, with `android/patches/pkg-tool` (`0000`–`0001` by ducvd89, `0002` ours) | `45baeda` | GPL-2.0-or-later |
-| `tests/recomp/` | Written for Macadamia. `GuestState` in `host/host.cpp` follows the layout in `compiler/docs/RECOMP_ABI.md` | – | GPL-3.0-or-later |
+| `android/gradle/wrapper/`, `android/gradlew` | The Gradle wrapper, only used to build (the jar is the official one of Gradle 4.1, it starts Gradle 8.13); `gradlew` comes from the project above | – | Apache-2.0 (wrapper), GPL-3.0-or-later (`gradlew`) |
+| `tests/recomp/`, `tools/`, `scripts/`, the app's icons | Written for Macadamia. `GuestState` in `host/host.cpp` follows the layout in `compiler/docs/RECOMP_ABI.md` | – | GPL-3.0-or-later |
 
 FEX is not in this repository: `compiler/fetch-fex.sh` downloads FEX 2609.1 (MIT) when the compiler is built. FEX does not accept
 AI-written contributions, so do not send changes made here to FEX.
@@ -43,8 +45,14 @@ Left out of the import (`scripts/vendor-sotc-android.sh`), so not in this reposi
   until we have our own mixer, or permission for this one. Do not copy from that file.
 - Artwork of the game (icons, launcher pictures, screenshots), and the updater, which would replace this app with the upstream's.
 
-Changed: name, package, icon and manifest; `HomeActivity` and `Checks` replace the launcher; `GameActivity` only runs the checks; the system
-driver is the default. `build.sh` builds on a Mac and puts the recompiler into the APK.
+Changed: name, package, icon and manifest; a library with a page per game, `Checks` and an importer for packages replace the launcher; the
+driver in the app (Macadamia Turnip) is the default; reading back results of the graphics chip waits for less. `build.sh` builds on a Mac or
+Linux and puts the recompiler into the APK. The full list is the git history since the import (`5ebc1ca`).
+
+## Licences in the app
+
+`scripts/licenses.sh` copies the licence of every part into the APK (Settings, Licences) and into the recompiler's zip. A new dependency needs a
+line there and one in the table above. `scripts/check-paths.py` keeps folder names of the building computer out of both files.
 
 ## Taking fixes from upstream
 

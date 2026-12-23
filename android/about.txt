@@ -4,6 +4,6 @@ The recompiler is a modified version of the Bloodborne Android Rebuild Tool by d
 
 The PS4 runtime and the renderer come from ShadowOfTheColossus-Android by AjncSystem (https://github.com/AjncSystem/ShadowOfTheColossus-Android), based on shadPS4 (https://github.com/shadps4-emu/shadPS4), both GPL-2.0-or-later, and are modified too.
 
-Also uses FEX, LLVM, SDL, libadrenotools and other projects: see Licences.
+Also uses FEX, LLVM, SDL, libadrenotools, Mesa (the graphics driver), ps4-pkg-tools (opens packages) and other projects: see Licences.
 
 Macadamia is free software, GPL-3.0-or-later, without any warranty. Source: https://github.com/tenapato/macadamia
