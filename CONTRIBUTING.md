@@ -9,7 +9,7 @@
 3. Push the branch and open a pull request into `main`. The check **release** builds the app and runs every test that needs no device.
 4. Try it on a device if you can: `scripts/release.sh` on the Mac, with the AYN Thor connected.
 5. Merge when the check is green. When the build is done, the version is on the [Releases](https://github.com/tenapato/macadamia/releases) page as a **pre-release**.
-6. Test the released app on the Thor, then mark it as stable (below).
+6. Test the released app on the Thor: `tools/thor-test.py` compares it with the version before. Then mark it as stable (below).
 
 ## Which number?
 
@@ -45,6 +45,30 @@ scripts/mark-stable.sh 0.6.0
 ```
 
 It installs the released app (games and saves stay), runs the app's own checks, asks whether your own test went well, and changes the release and its notes. If something is wrong, answer no: it stays a pre-release, and the fix is the next version.
+
+### Is it as good as the version before?
+
+This compares two versions on the Thor by itself, in about 10 minutes. Nobody touches the device meanwhile:
+
+```sh
+tools/thor-test.py 0.11.0                                # a release against the installed app
+tools/thor-test.py my.apk 0.10.0                         # any two: version numbers, APKs, or "installed"
+tools/thor-test.py installed --new SOTC_GUEST_SYNC=0     # the same app twice, with another setting on one side
+```
+
+It starts the game six times (old, new, new, old, then once each through the menu), goes to the same places every time, measures the real time between frames, and compares the pictures. A game that is faster because objects are missing is **not good**, whatever its frame rate: `r_forceLod=2` gains 10 % that way. The result is in `build/thor-test/<time>/`: `report.html` has the pictures and stays on your computer, `summary.md` has none and nothing private.
+
+| Picture | Meaning |
+|---|---|
+| same | nothing is missing at this place |
+| look | something small is different: look at the red frames |
+| DIFFERENT | something big is missing, or too much. Do not trust the frame rates |
+
+- **It needs** the game in the app and a save, the on-screen buttons at their normal places, and for another version than the installed one also the signing key and Android's build tools (README.md, Build the app).
+- **Your saves are safe.** The game only gets copies. Your folder is renamed meanwhile, and checked against a backup at the end. If the cable was pulled, connect it and run `tools/thor-test.py --restore`.
+- **The installed app comes back afterwards.** The tested version gets the installed one's version code, because Android cannot go back to a lower one without deleting the game and the saves.
+- **What it cannot reach** from that save is listed in the report: a ride, the forest, a tower, a fight, death. Small things can escape it too, for example missing sun shadows. Play those yourself before you mark a version as stable.
+- `python3 -m unittest discover -s tests/thor` tests all of this without a phone.
 
 `scripts/release.sh` still makes a release by hand on the Mac. Its first lines list the options.
 
