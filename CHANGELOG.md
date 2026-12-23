@@ -2,6 +2,15 @@
 
 Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
+## 0.7.0
+
+**The on-screen buttons leave the picture free when you play with real ones.**
+
+- The touch buttons hide as soon as you press a button or a trigger or move a stick, and stay hidden, also during a film. Before, they came back after 30 seconds. A stick that is a little off centre does not count.
+- Touch the screen to bring them back. That first touch presses nothing. They also come back when the controller disconnects.
+- A touch button that you still hold when they hide is let go in the game at once.
+- **Settings > Touch controls**: automatic, always or never. The quick menu in the game (swipe from the left edge, or L3 + R3) has the same choice, and opens with "never" too.
+
 ## 0.5.0
 
 **Add games from inside the app, and a little more speed.**

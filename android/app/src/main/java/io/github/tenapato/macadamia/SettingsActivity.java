@@ -13,13 +13,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 
-/** The graphics driver, the checks, the device and the credits. */
+/** The on-screen buttons, the graphics driver, the checks, the device and the credits. */
 public class SettingsActivity extends BaseActivity {
     private static final int PICK_DRIVER = 1, RUN_NATIVE = 2;
 
@@ -54,6 +55,12 @@ public class SettingsActivity extends BaseActivity {
         row.addView(button("Add a driver (.zip)", v -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_DRIVER)));
         graphics.addView(row);
+
+        LinearLayout controls = card(page, "Touch controls");
+        controls.addView(text("The buttons on the screen while you play. Automatic hides them when you use a controller, and shows them again when you touch the screen. "
+                + "The quick menu in the game has the same choice: swipe from the left edge, or press L3 + R3.", 15, DIM, false));
+        touch = button("", v -> chooseTouch());
+        controls.addView(touch);
 
         LinearLayout device = card(page, "This device");
         device.addView(text(String.format(Locale.ROOT, "%s, %s %s, Android %s, %.1f GB of memory", Build.MODEL, Build.SOC_MANUFACTURER, Build.SOC_MODEL,
@@ -112,6 +119,30 @@ public class SettingsActivity extends BaseActivity {
         TextView line = text((r.ok ? "✓  " : "✗  ") + r.name + ": " + r.text, 16, r.ok ? GOOD : BAD, false);
         line.setPadding(0, dp(8), 0, 0);
         results.addView(line);
+    }
+
+    // ---- on-screen buttons ------------------------------------------------------------------------
+
+    private Button touch;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        touch.setText(TouchButtons.MODES[TouchButtons.mode(TouchButtons.file(getFilesDir()))]);   // the game can change it too
+    }
+
+    private void chooseTouch() {
+        File file = TouchButtons.file(getFilesDir());
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Touch controls")
+                .setSingleChoiceItems(TouchButtons.MODES, TouchButtons.mode(file), (dialog, i) -> {
+                    try {
+                        TouchButtons.setMode(file, i);
+                        touch.setText(TouchButtons.MODES[i]);
+                    } catch (IOException e) {
+                        Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel", null).show();
     }
 
     // ---- driver -----------------------------------------------------------------------------------
