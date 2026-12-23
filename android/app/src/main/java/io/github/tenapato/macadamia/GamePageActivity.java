@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.tenapato.macadamia;
 
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ShortcutManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.format.DateUtils;
 import android.view.Gravity;
@@ -16,6 +15,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.Toast;
 
 import java.io.IOException;
@@ -45,48 +45,54 @@ public class GamePageActivity extends BaseActivity {
 
     private void build() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BACK);
-        ImageView art = new ImageView(this);
-        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ImageView art = backdrop(root);
         art.setAlpha(0f);
-        root.addView(art, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        View shade = new View(this);   // so that the text can be read over any picture
-        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] {0xf21c1512, 0xcc1c1512, 0x661c1512}));
-        root.addView(shade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout page = column();
         page.setPadding(dp(40), dp(28), dp(40), dp(28));
         page.setGravity(Gravity.CENTER_VERTICAL);
         ImageView cover = new ImageView(this);
-        cover.setBackground(rounded(CARD));
+        cover.setBackground(rounded(colors.surface));
         cover.setClipToOutline(true);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         page.addView(cover, new LinearLayout.LayoutParams(dp(120), dp(120)));
         LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         under.topMargin = dp(16);
-        page.addView(text(game.title, 28, TEXT, true), under);
+        page.addView(text(game.title, 28, colors.text, true), under);
         String info = game.id + (game.version.isEmpty() ? "" : " · version " + game.version);
         if (game.lastPlayed > 0) info += " · played " + DateUtils.getRelativeTimeSpanString(game.lastPlayed, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().toLowerCase();
-        page.addView(text(info, 15, DIM, false));
-        page.addView(text(game.supported() ? "Experimental: it runs slowly and without most of its sound." : "Macadamia does not support this game yet.", 15, game.supported() ? ACCENT : BAD, false));
+        page.addView(text(info, 15, colors.secondary, false));
+        page.addView(text(game.supported() ? "Experimental: it runs slowly and without most of its sound." : "Macadamia does not support this game yet.", 15, game.supported() ? colors.accent : colors.error, false));
 
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = actions(780);
         play = button("Play", v -> play());
         play.setEnabled(game.supported());
         play.setFocusable(game.supported());
         row.addView(play);
-        Button pin = button("Add to home screen", v -> pin());
+        Button pin = button("Add to home screen", false, v -> pin());
         row.addView(pin);
         if (game.supported()) {
-            Button shadows = button(shadowsLabel(), v -> {
-                settings.put("fx_shadows", !settings.bool("fx_shadows"));
-                ((Button) v).setText(shadowsLabel());
-            });
-            row.addView(shadows);
+            Switch shadows = new Switch(this);
+            shadows.setText("Sun shadows");
+            shadows.setTooltipText("Turn off for faster play");
+            shadows.setTextColor(colors.text);
+            shadows.setTextSize(16);
+            shadows.setChecked(settings.bool("fx_shadows"));
+            shadows.setSwitchPadding(dp(14));
+            shadows.setMinHeight(dp(48));
+            shadows.setBackground(rounded(colors.surface));
+            shadows.setThumbTintList(new ColorStateList(
+                    new int[][] {{android.R.attr.state_checked}, {}}, new int[] {colors.accent, colors.secondary}));
+            shadows.setPadding(dp(14), dp(12), dp(14), dp(12));
+            focusRing(shadows);
+            shadows.setOnCheckedChangeListener((v, on) -> settings.put("fx_shadows", on));
+            row.addView(shadows, new LinearLayout.LayoutParams((LinearLayout.LayoutParams) pin.getLayoutParams()));
         } else {
             pin.setVisibility(View.GONE);
         }
-        row.addView(button("Remove", v -> remove()));
+        Button remove = button("Remove", false, v -> remove());
+        remove.setTextColor(colors.error);
+        row.addView(remove);
         page.addView(row);
 
         ScrollView scroll = new ScrollView(this);
@@ -95,7 +101,8 @@ public class GamePageActivity extends BaseActivity {
         keepClear(scroll);
         root.addView(scroll);
         setContentView(root);
-        play.requestFocus();
+        if (game.supported()) play.requestFocus();
+        else remove.requestFocus();
 
         final int width = getResources().getDisplayMetrics().widthPixels;
         new Thread(() -> {
@@ -105,14 +112,10 @@ public class GamePageActivity extends BaseActivity {
                 else cover.setVisibility(View.GONE);
                 if (b != null) {
                     art.setImageBitmap(b);
-                    art.animate().alpha(1).setDuration(250);
+                    art.animate().alpha(0.28f).setDuration(250);
                 }
             });
         }, "art").start();
-    }
-
-    private String shadowsLabel() {
-        return settings.bool("fx_shadows") ? "Sun shadows: on" : "Sun shadows: off (faster)";
     }
 
     private void remove() {
@@ -120,7 +123,7 @@ public class GamePageActivity extends BaseActivity {
             String size = Importer.gb(Library.size(game.dir));
             runOnUiThread(() -> {
                 if (isFinishing()) return;
-                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Remove " + game.title + "?")
+                android.app.AlertDialog confirm = dialog().setTitle("Remove " + game.title + "?")
                         .setMessage("Its files are deleted from Macadamia, which frees " + size + ". The package you added it from and your saves stay.")
                         .setNegativeButton("Cancel", null).setPositiveButton("Remove", (d, w) -> {
                             play.setEnabled(false);
@@ -133,6 +136,7 @@ public class GamePageActivity extends BaseActivity {
                                 });
                             }, "remove").start();
                         }).show();
+                confirm.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus();
             });
         }, "size").start();
     }

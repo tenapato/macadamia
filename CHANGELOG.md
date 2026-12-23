@@ -2,6 +2,12 @@
 
 Newest first. Each section is also the text of that version's GitHub release, which adds a line on how it was tested.
 
+## 0.7.0
+
+- The library now shows artwork for the selected game above a row of covers. Tap a cover to preview it and again to open it, or use the D-pad and A.
+- Choose **Mint** (the default) or **Amber** under **Settings → Interface color**. Macadamia remembers your choice.
+- New Macadamia wordmark and launcher icon, including a monochrome icon for themed launchers.
+
 ## 0.6.1
 
 **Cleaner files, for when the project is public.** Nothing changes in how games run.
