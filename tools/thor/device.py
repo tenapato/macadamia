@@ -3,77 +3,133 @@
 
 A test never runs on the owner's own data. The app's folder "user" (saves, settings of the game, shader cache) is renamed to user.thor-test-owner, and
 the app gets copies of it. Nothing is ever written into the owner's folder, and it comes back by a rename: at the end, after Ctrl-C, or on the next start
-when the cable or the computer failed in between. Its checksums and a copy on the computer show that nothing changed. A folder that this script did not
-make is never deleted.
+when the cable or the computer failed in between.
+
+The rule for everything here: no folder with saves is deleted, on the device or on this computer, before a copy of it was read back from this computer and
+is the same, file by file. Those copies stay (STATE, below): they are small. What cannot be read is an error, never "there is nothing". In doubt it stops,
+changes nothing and says what is where.
 """
-import fcntl, hashlib, json, os, re, shlex, shutil, subprocess, time
+import fcntl, hashlib, json, os, re, shlex, subprocess, time
 
 APP = "io.github.tenapato.macadamia"
 FILES = f"/sdcard/Android/data/{APP}/files"
 OWNER = "user.thor-test-owner"      # the owner's folder during a test
 COPY = "user.thor-test-copy"        # + "-old", "-new": what the app gets, one for each side, so that each keeps its own shader cache
-MARK = "this-is-a-copy-for-a-test"  # a file in each copy: a folder "user" without it is never thrown away
-STATE = os.path.expanduser("~/.android/macadamia/thor-test")    # outside the checkout: a new checkout can still put everything back
+MARK = "this-is-a-copy-for-a-test"  # a file in each copy, with its side in it: a folder "user" without it is not ours, and never deleted
+LEASE = "user.owner"                # the owner's folder during a lease of the developers' other script
+# On this computer, outside the checkout: a new checkout can still put everything back.
+#   backups/   the owner's saves before each test, and the app while a test runs
+#   rescued/   saves that somebody may have played on a copy, after a test broke off
+#   by-tests/  what the tests themselves left in their copies
+STATE = os.path.expanduser("~/.android/macadamia/thor-test")
 
 
 class NoDevice(Exception):
     """The cable, or adb: says nothing about the game."""
 
 
+class Failed(Exception):
+    """The device is there, but it could not do something: storage full, a file that cannot be read, an app that cannot be installed."""
+
+
 class Refused(Exception):
-    """Going on could harm the owner's data. The message says what to do."""
+    """Going on could harm the owner's data. The message says what is where."""
 
 
 class Device:
     def __init__(self, files=FILES):
         self.files = files
 
-    def adb(self, *args, timeout=60, binary=False, check=True):
+    def raw(self, *args, timeout=60):
+        """(exit code, output, errors) of adb."""
         try:
             r = subprocess.run(["adb", *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise NoDevice(f"adb {args[0]} did not answer in {timeout} s")
-        if r.returncode and re.search(rb"no devices|device .*not found|offline|unauthorized|closed|more than one", r.stderr):
-            raise NoDevice(r.stderr.decode(errors="replace").strip())
-        if r.returncode and check:
-            raise NoDevice(f"adb {' '.join(args)[:120]}: {(r.stderr or r.stdout).decode(errors='replace').strip()[:400]}")
-        return r.stdout if binary else r.stdout.decode(errors="replace").replace("\r", "").strip()
+        return r.returncode, r.stdout, r.stderr
 
-    def sh(self, command, **more):
-        """A command on the device. One that fails there is no error here unless check=True: many only ask."""
-        return self.adb("shell", command, **{"check": False, **more})
+    def adb(self, *args, timeout=60, binary=False):
+        code, out, errors = self.raw(*args, timeout=timeout)
+        if code:
+            text = (errors or out).decode(errors="replace").strip()[-400:]
+            if args[0] == "get-state" or not self.connected():
+                raise NoDevice(text or "no answer")
+            raise Failed(f"adb {' '.join(args)[:160]}: {text or f'exit code {code}'}")
+        return out if binary else out.decode(errors="replace").replace("\r", "").strip()
+
+    def connected(self):
+        try:
+            code, out, _ = self.raw("get-state", timeout=10)
+        except NoDevice:
+            return False
+        return code == 0 and out.strip() == b"device"
+
+    def sh(self, command, timeout=60):
+        """A command on the device that must succeed, all of it."""
+        out = self.adb("shell", f"{{ {command}\n}} && echo && echo =done=", timeout=timeout)
+        if not out.endswith("=done="):
+            raise NoDevice("the answer of the device is not complete")
+        return out[:-6].strip()
+
+    def ask(self, command, timeout=60):
+        """A command that may well fail: (its exit code, its output). Only no answer is an error."""
+        out = self.sh(f"( {command}\n); code=$?; echo; echo =$code", timeout)
+        out, _, code = out.rpartition("=")
+        return int(code), out.strip()
+
+    def names(self, folder=""):
+        """What is in a folder of the app. A folder that cannot be listed is an error."""
+        return set(self.sh(f"cd {shlex.quote(f'{self.files}/{folder}')} && ls -A").split("\n")) - {""}
 
     def write(self, name, text):
-        self.sh(f"printf %s {shlex.quote(text)} > {self.files}/{name}", check=True)
+        self.sh(f"printf %s {shlex.quote(text)} > {self.files}/{name}")
 
     def wait(self, seconds):
         """Waits for a device that went away; False when it did not come back."""
         end = time.time() + seconds
         while time.time() < end:
-            try:
-                if self.adb("get-state", timeout=10) == "device":
-                    return True
-            except NoDevice:
-                pass
+            if self.connected():
+                return True
             time.sleep(2)
         return False
 
-    def version(self):
-        out = self.sh(f"dumpsys package {APP} | grep -E 'versionCode|versionName'")
-        code, name = re.search(r"versionCode=(\d+)", out), re.search(r"versionName=(\S+)", out)
-        return (int(code[1]), name[1]) if code and name else None
-
-    def apk(self):
+    def app(self):
         """(path of the installed app on the device, its SHA-256)"""
-        path = self.sh(f"pm path {APP}").replace("package:", "").split("\n")[0]
-        return path, self.sh(f"sha256sum {path}", timeout=120).split(" ")[0] if path else ""
+        code, out = self.ask(f"pm path {APP}")
+        paths = [line[8:] for line in out.split("\n") if line.startswith("package:")]
+        if code or not paths:
+            # Right after a start of the device this says nothing yet: "android" is always there.
+            if self.ask("pm path android")[0]:
+                raise Failed("Android is not ready yet: wait a minute")
+            raise Refused(f"the app {APP} is not installed on the device")
+        if len(paths) > 1:
+            raise Refused("the installed app has several parts (split APKs): this test cannot put it back")
+        digest = self.sh(f"sha256sum {shlex.quote(paths[0])}", timeout=120)[:64]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise Failed("could not read the installed app")
+        return paths[0], digest
+
+    def version(self):
+        """(version code, version name) of the installed app"""
+        out = self.sh(f"dumpsys package {APP}")
+        code, name = re.search(r"versionCode=(\d+)", out), re.search(r"versionName=(\S+)", out)
+        if not code or not name:
+            raise Refused(f"the app {APP} is not installed on the device")
+        return int(code[1]), name[1]
 
     def install(self, apk):
-        if file_hash(apk) != self.apk()[1]:
+        want = file_hash(apk)
+        if want != self.app()[1]:
             self.adb("install", "-r", apk, timeout=300)     # never uninstalls: that would delete the game and the saves
+            if want != self.app()[1]:
+                raise Failed("another app is installed than the one that this test just installed")
 
     def game(self):
-        return self.sh(f"pidof {APP}:game")
+        """The process of the running game, or "" """
+        code, out = self.ask(f"pidof {APP}:game")
+        if code not in (0, 1) or bool(code) == bool(out):
+            raise Failed(f"cannot see whether the game runs: {out or code}")
+        return out
 
 
 def file_hash(path):
@@ -82,16 +138,23 @@ def file_hash(path):
 
 
 def tree(folder):
-    """{path in it: SHA-256}"""
-    return {os.path.relpath(p, folder): file_hash(p) for d, _, names in os.walk(folder) for p in (os.path.join(d, n) for n in names)}
+    """{path in it: SHA-256}. A folder that is missing or cannot be read is an error."""
+    def stop(error):
+        raise error
+    return {os.path.relpath(p, folder): file_hash(p) for d, _, names in os.walk(folder, onerror=stop) for p in (os.path.join(d, n) for n in names)}
+
+
+def digest(saves):
+    return hashlib.sha256(json.dumps(sorted(saves.items())).encode()).hexdigest()[:16]
 
 
 class Saves:
     """The owner's folder and app: out of the way, and back."""
 
-    def __init__(self, device, state=STATE, say=print):
-        self.device, self.state, self.say = device, state, say
+    def __init__(self, device, state=STATE, say=print, in_lease=False):
+        self.device, self.state, self.say, self.in_lease = device, state, say, in_lease
         self.pending = f"{state}/pending.json"
+        self.pid = None         # the game that this process started; "?" while it starts
         os.makedirs(state, mode=0o700, exist_ok=True)
         self.lock = open(f"{state}/lock", "w")
         try:
@@ -104,15 +167,78 @@ class Saves:
         fcntl.flock(self.lock, fcntl.LOCK_UN)
         self.lock.close()
 
-    def there(self, name):
-        return self.device.sh(f"[ -e {self.device.files}/{name} ] && echo yes; echo", check=True) == "yes"
+    # ---- reading --------------------------------------------------------------------------------------
 
     def hashes(self, folder):
-        """The checksums of the saves in a folder on the device."""
-        out = self.device.sh(f"cd {self.device.files}/{folder} && [ ! -d savedata ] || find savedata -type f -exec sha256sum {{}} +; echo done", timeout=120, check=True)
-        if not out.endswith("done"):
-            raise NoDevice(f"could not read {folder}")
-        return {line[66:]: line[:64] for line in out.split("\n")[:-1]}
+        """The checksums of the files in "savedata" of a folder on the device; None when there is no savedata. Every file, or an error."""
+        out = self.device.sh(f"cd {shlex.quote(f'{self.device.files}/{folder}')} && all=$(ls -A) && if echo \"$all\" | grep -qx savedata; then "
+                             f"list=$(find savedata -type f) && find savedata -type f -exec sha256sum {{}} + && echo \"files $(echo \"$list\" | grep -c .)\"; else echo none; fi", timeout=120)
+        *lines, last = out.split("\n")
+        if last == "none" and not lines:
+            return None
+        saves = {}
+        for line in lines:
+            if not (m := re.fullmatch(r"([0-9a-f]{64})  savedata/(.+)", line)):
+                raise Failed(f"could not read the saves in {folder}: {line[:200]}")
+            saves[m[2]] = m[1]
+        if last != f"files {len(saves)}":
+            raise Failed(f"could not read all the saves in {folder}")
+        return saves
+
+    def side(self):
+        """Which copy the app has as "user" now; "" when that folder is not a copy, None when there is none."""
+        if "user" not in self.device.names():
+            return None
+        return self.device.sh(f"cat {self.device.files}/user/{MARK}") if MARK in self.device.names("user") else ""
+
+    # ---- keeping on this computer ---------------------------------------------------------------------
+
+    def keep(self, folder, saves, kind):
+        """A copy of a folder's savedata in STATE/kind, read back and compared. It is never deleted. Returns where it is."""
+        parent, name = f"{self.state}/{kind}", digest(saves)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        for there in sorted(os.listdir(parent)):
+            if there.endswith(name) and os.path.isdir(f"{parent}/{there}/savedata") and tree(f"{parent}/{there}/savedata") == saves:
+                return f"{parent}/{there}/savedata"
+        to = f"{parent}/{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}-{name}"
+        os.mkdir(f"{to}.unfinished", mode=0o700)
+        self.device.adb("pull", f"{self.device.files}/{folder}/savedata", f"{to}.unfinished", timeout=300)
+        copied = f"{to}.unfinished/savedata"
+        if not os.path.isdir(copied) or tree(copied) != saves:
+            raise Refused(f"the copy of {self.device.files}/{folder}/savedata on this computer is not the same. Nothing was deleted")
+        for name in saves:
+            with open(f"{copied}/{name}", "rb") as f:
+                os.fsync(f.fileno())
+        os.rename(f"{to}.unfinished", to)
+        return f"{to}/savedata"
+
+    def secure(self, name, owners, rescued):
+        """Before a folder of a test may go: every savedata in it that is not the same as the owner's is kept on this computer. What did not come from a
+        run that this script watched to its end may be somebody's progress: it is added to rescued."""
+        f = self.device.files
+        found = self.device.sh(f"cd {f}/{name} && find . -type d -name savedata -prune", timeout=120).split("\n")
+        for path in filter(None, found):
+            folder = os.path.normpath(f"{name}/{os.path.dirname(path)}")
+            saves = self.hashes(folder)
+            if not saves or saves == owners:
+                continue
+            # A "-part" is an unfinished copy of the owner's saves: the game never saw it.
+            ours = "-part" in folder or digest(saves) in (self.read() or {}).get("made", [])
+            place = self.keep(folder, saves, "by-tests" if ours else "rescued")
+            if not ours and place not in rescued:
+                rescued.append(place)
+                if pending := self.read():      # also told when this breaks off before the end
+                    self.note(rescued=sorted({*pending["rescued"], place}))
+
+    def discard(self, name, owners, rescued):
+        """Deletes a folder of a test, once its saves are secure. adb may rename what the app made in there, but not delete it: about 70 KB for each test stay
+        in one folder until the app is uninstalled."""
+        self.secure(name, owners, rescued)
+        rest, room = f"{COPY}-left", time.time_ns()
+        self.device.sh(f"cd {self.device.files} && mkdir -p {rest} && [ ! -e {rest}/{room} ] && mv {name} {rest}/{room}", timeout=60)
+        self.device.ask(f"cd {self.device.files} && rm -rf {rest}/{room}; rmdir {rest}", timeout=300)
+
+    # ---- what a test noted ----------------------------------------------------------------------------
 
     def read(self):
         try:
@@ -121,129 +247,170 @@ class Saves:
         except FileNotFoundError:
             return None
 
-    def note(self, **more):
+    def note(self, new=None, **more):
         with open(self.pending + ".part", "w") as out:
-            json.dump({**self.read(), **more}, out, indent=1)
+            json.dump(new or {**self.read(), **more}, out, indent=1)
+            out.flush()
+            os.fsync(out.fileno())
         os.replace(self.pending + ".part", self.pending)
 
-    def note_pid(self, pid):
-        self.note(pid=pid)
+    def note_run(self):
+        """A run was watched from its start to its end: what is in the copy now, the test did."""
+        self.pid = None
+        if saves := self.hashes("user"):
+            self.note(made=sorted({*self.read()["made"], digest(saves)}))
 
-    def install(self, apk):
-        """Notes first which app this is: only an app from a test is replaced by the owner's afterwards, never one that the owner installed since."""
-        self.note(installed=sorted({*self.read()["installed"], file_hash(apk)}))
-        self.device.install(apk)
+    def nobody_plays(self):
+        """Closes the game that this process started. Any other one is somebody's, or was left behind by a test and may have been played since."""
+        if self.device.game() not in ("", self.pid) and self.pid != "?":
+            raise Refused("a game is running that this test did not start. If somebody plays: save in the game first. Then close it "
+                          f"(or: adb shell am force-stop {APP}) and start this again")
+        self.device.sh(f"am force-stop {APP}")
+        self.pid = None
+        if self.device.game():
+            raise Failed("the game does not close")
+
+    # ---- out of the way -------------------------------------------------------------------------------
 
     def set_aside(self):
         """Backs up, checks the backup, and gives the app a copy. The owner's folder is complete under one of its two names at every moment."""
         d, f = self.device, self.device.files
         if d.game():
             raise Refused("the game is running: close it first (is somebody playing?)")
-        if not self.there("user") or self.there(OWNER):
-            raise Refused(f"{f} has no folder \"user\", or still a \"{OWNER}\"")
-        if self.there(f"user/{MARK}"):
-            raise Refused(f"{f}/user is a copy from a test, but the owner's folder is not beside it")
-        backup = f"{self.state}/backups/{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}"
-        os.makedirs(backup, mode=0o700)
+        names = d.names()
+        if LEASE in names and not self.in_lease:
+            raise Refused(f"{f} has a folder \"{LEASE}\": the developers' other script uses the device, or broke off. The owner's saves are in there, \"user\" is only a copy")
+        if "user" not in names:
+            raise Refused(f"{f} has no folder \"user\": start the app and the game once")
+        if odd := [n for n in names if n == OWNER or n.startswith(COPY) and n != f"{COPY}-left"]:
+            raise Refused(f"{f} still has {', '.join(sorted(odd))} of another test")
+        if self.side() != "":
+            raise Refused(f"{f}/user is a copy from a test, and the owner's folder is not beside it. Backups of the saves are in {self.state}/backups")
+        self.nobody_plays()
         before = self.hashes("user")
-        if before:
-            d.adb("pull", f"{f}/user/savedata", backup, timeout=300)
-        if {f"savedata/{k}": v for k, v in tree(f"{backup}/savedata").items()} != before:
-            raise Refused("the backup of the saves on the computer is not the same as the saves on the device")
-        path, _ = d.apk()
-        d.adb("pull", path, f"{backup}/app.apk", timeout=300)
-        with open(self.pending + ".part", "w") as out:
-            json.dump({"backup": backup, "saves": before, "version": d.version(), "installed": [], "pid": None}, out, indent=1)
-        os.replace(self.pending + ".part", self.pending)
-        self.copy("old", "user")
-        self.copy("new", "user")
-        d.sh(f"am force-stop {APP}; cd {f} && mv user {OWNER} && mv {COPY}-old user", check=True)
-        self.using = "old"
-        return before
+        backup = self.keep("user", before, "backups") if before else None
+        path, app = d.app()
+        os.makedirs(f"{self.state}/backups", mode=0o700, exist_ok=True)
+        apk = f"{self.state}/backups/app-{app[:16]}.apk"
+        if not os.path.exists(apk) or file_hash(apk) != app:
+            d.adb("pull", path, apk + ".part", timeout=300)
+            if file_hash(apk + ".part") != app:
+                raise Failed("the backup of the installed app is not the same as the app on the device")
+            os.replace(apk + ".part", apk)
+        self.note({"backup": backup, "saves": before, "version": d.version(), "app": app, "apk": apk, "installed": [], "made": [], "rescued": []})
+        self.copy("old")
+        self.copy("new")
+        self.nobody_plays()
+        d.sh(f"cd {f} && [ -d user ] && [ ! -e {OWNER} ] && [ ! -e user/{MARK} ] && mv user {OWNER} && [ ! -e user ] && mv {COPY}-old user")
+        if self.hashes(OWNER) != before:
+            raise Refused("the saves changed while they were copied: somebody played. No test was started")
+        return before or {}
 
-    def away(self, names):
-        """Moves folders of a test out of the way and deletes them. What the app itself made in there, about 70 KB each time, only the app may delete:
-        that stays in one folder, until the app is uninstalled."""
-        rest = f"{COPY}-left"
-        self.device.sh(f"cd {self.device.files} && mkdir -p {rest} && n={time.time_ns()} && for i in {names}; do [ ! -e $i ] || [ $i = {rest} ] || {{ n=$((n+1)); mv $i {rest}/$n; }} || exit 1; done; "
-                       f"rm -rf {rest} 2>/dev/null; true", check=True, timeout=300)
-
-    def copy(self, side, source):
-        """A copy of the saves for one side, without the shader cache: its first start is a cold one."""
+    def copy(self, side):
+        """A copy of the owner's folder for one side, without the shader cache: its first start is a cold one."""
         name = f"{COPY}-{side}"
-        self.away(name)
         # adb may not write into folders that the app makes, so the folders are made here, open for the app's group.
-        self.device.sh(f"cd {self.device.files} && mkdir -p {name}/gpu/screenshots && echo {side} > {name}/{MARK} && "
-                       f"for i in {source}/*; do case $i in */gpu|*.log|*/{MARK}) ;; *) cp -r \"$i\" {name}/ || exit 1;; esac; done && chmod -R g+rwX {name}", check=True, timeout=300)
+        self.device.sh(f"cd {self.device.files} && [ ! -e {name} ] && [ ! -e {name}-part ] && mkdir -p {name}-part/gpu/screenshots && printf {side} > {name}-part/{MARK} && "
+                       f"for i in user/* user/.[!.]*; do [ -e \"$i\" ] || continue; case $i in */gpu|*.log) ;; *) cp -r \"$i\" {name}-part/ || exit 1;; esac; done && "
+                       f"chmod -R g+rwX {name}-part && mv {name}-part {name}", timeout=300)
 
-    def use(self, side):
-        """Puts the other side's copy in place, with its saves as they were at the start."""
-        d, f = self.device, self.device.files
-        d.sh(f"am force-stop {APP}", check=True)
-        if self.using != side:
-            d.sh(f"cd {f} && [ -e user/{MARK} ] && [ -e {COPY}-{side} ] && mv user {COPY}-{self.using} && mv {COPY}-{side} user", check=True)
-            self.using = side
-        d.sh(f"cd {f} && [ -e user/{MARK} ] && if [ -e user/savedata ]; then mv user/savedata user/used-{time.time_ns()}; fi && {{ rm -rf user/used-* 2>/dev/null; true; }} && if [ -d {OWNER}/savedata ]; then cp -r {OWNER}/savedata user/ && chmod -R g+rwX user/savedata; fi", check=True, timeout=120)
-        if self.hashes("user") != self.hashes(OWNER):
+    def use(self, side, cold=False):
+        """Puts one side's copy in place, with the owner's saves as they are now. Returns the saves that somebody may have played on the copy meanwhile (after
+        a lost connection): they are safe on this computer. Safe to repeat."""
+        d, f, rescued = self.device, self.device.files, []
+        self.nobody_plays()
+        if LEASE in d.names() and not self.in_lease:
+            raise Refused(f"another script took the device: there is a folder \"{LEASE}\" now")
+        owners, now = self.hashes(OWNER), self.side()
+        if now == "":
+            raise Refused(f"{f}/user is not the test's copy any more. Nothing was started")
+        if now != side:
+            if now:
+                d.sh(f"cd {f} && [ ! -e {COPY}-{now} ] && mv user {COPY}-{now}")
+            d.sh(f"cd {f} && [ ! -e user ] && [ -e {COPY}-{side}/{MARK} ] && mv {COPY}-{side} user")
+        if self.hashes("user") != owners:
+            if "savedata" in d.names("user"):
+                self.secure("user", owners, rescued)
+                self.discard("user/savedata", owners, rescued)
+            if owners is not None:
+                part = f"user/savedata-part-{time.time_ns()}"       # the name "savedata" only for a complete one
+                d.sh(f"cd {f} && cp -r {OWNER}/savedata {part} && chmod -R g+rwX {part} && [ ! -e user/savedata ] && mv {part} user/savedata", timeout=120)
+        if cold and "gpu" in d.names("user"):
+            self.discard("user/gpu", owners, rescued)
+        d.sh(f"cd {f}/user && mkdir -p gpu/screenshots && chmod -R g+rwX gpu 2>/dev/null; [ -d gpu/screenshots ]")
+        if self.hashes("user") != owners:
             raise Refused("the copy of the saves is not the same as the owner's: nothing was started")
+        return rescued
 
-    def put_back(self, finished=False):
-        """Everything as it was. Safe to repeat, and safe when it was stopped anywhere before. Returns what the owner should know."""
+    def install(self, apk):
+        """Notes first which app this is: only an app from a test is replaced by the owner's afterwards, never one that the owner installed since."""
+        self.note(installed=sorted({*self.read()["installed"], file_hash(apk)}))
+        self.device.install(apk)
+
+    # ---- back -----------------------------------------------------------------------------------------
+
+    def put_back(self):
+        """Everything as it was. Safe to repeat, and safe when it was stopped anywhere before. Returns what the owner must know: nothing after a normal test."""
         d, f, told = self.device, self.device.files, []
-        pending = self.read()
-        if pending and d.game() not in ("", pending["pid"]):
-            raise Refused("a game is running that no test started. Close it, then start this again")
-        if pending or self.there(OWNER):
-            d.sh(f"am force-stop {APP}; rm -f {f}/env.txt", check=True)
-        if self.there(OWNER):
-            if self.there("user") and not self.there(f"user/{MARK}"):
-                # Not a copy from here. Only a folder without saves is one that the app made just now; another one is never moved away.
-                here, other = self.hashes("user"), f"{OWNER}-2-{time.time_ns()}"
-                if here and here != self.hashes(OWNER):
+        pending, names = self.read(), d.names()
+        rescued = pending["rescued"] if pending else []
+        mine = [n for n in sorted(names) if n.startswith(f"{COPY}-") and n != f"{COPY}-left"]
+        side = self.side()
+        if not pending and OWNER not in names and not mine and not side:
+            return []
+        self.nobody_plays()
+        if "env.txt" in names:
+            d.sh(f"rm -f {f}/env.txt")
+        if OWNER in names:
+            owners = self.hashes(OWNER)
+            if side == "":
+                here = self.hashes("user")
+                if here and here != owners:
                     raise Refused(f"{f} has two folders with different saves, \"user\" and \"{OWNER}\", and no test made \"user\". Nothing was changed. "
-                                  f"The one to keep must be called \"user\": look at both, rename the other one, and start this again")
-                if here:
-                    told.append(f"there were two folders with the same saves. \"user\" stays as it is, the other one is now {other}")
-                    d.sh(f"cd {f} && mv {OWNER} {other}", check=True)
-                else:
-                    d.sh(f"cd {f} && mv user {COPY}-empty-{time.time_ns()} && mv {OWNER} user", check=True)
-            elif self.there("user"):
-                self.away(f"{COPY}-last")
-                d.sh(f"cd {f} && mv user {COPY}-last && mv {OWNER} user", check=True)
+                                  "The one to keep must be called \"user\": look at both, rename the other one, and start this again")
+                other = f"user.thor-test-other-{time.time_ns()}"
+                away, stays = (OWNER, "\"user\"") if here else ("user", f"\"{OWNER}\" is \"user\" again")
+                told.append(f"there were two folders \"user\" and \"{OWNER}\"{' with the same saves' if here else ', and no saves in the first'}. Kept: {stays}. The other one is now {f}/{other}")
+                d.sh(f"cd {f} && [ ! -e {other} ] && mv {away} {other}" + ("" if here else f" && [ ! -e user ] && mv {OWNER} user"))
             else:
-                d.sh(f"cd {f} && mv {OWNER} user", check=True)
+                if side:
+                    self.secure("user", owners, rescued)
+                    was = f"{COPY}-was-{time.time_ns()}"
+                    d.sh(f"cd {f} && [ ! -e {was} ] && mv user {was}")
+                    mine.append(was)
+                d.sh(f"cd {f} && [ ! -e user ] && mv {OWNER} user")
+        elif side != "":
+            raise Refused(f"the owner's folder is missing: {f} has no \"{OWNER}\", and " + ("\"user\" is only a copy from a test" if side else "no \"user\"") +
+                          f". Nothing was changed. The backup from before the test: {(pending or {}).get('backup') or self.state + '/backups'}")
+        now = self.hashes("user")
+        if OWNER in names and now != owners:
+            raise Refused(f"the owner's saves in {f}/user changed while they were put back. The backup from before: {(pending or {}).get('backup') or self.state + '/backups'}")
+        if pending and now != pending["saves"]:
+            told.append(f"the saves in {f}/user are not the ones from before the test. That is right if somebody played since. The ones from before: {pending['backup']}")
+        for name in mine:
+            self.discard(name, now, rescued)
+        told += [f"a test broke off, and the saves in its copy changed: by the test itself, or because somebody played on it since. They are safe here: {r}. In the app are the saves from before the test"
+                 for r in rescued]
         if pending:
-            now = self.hashes("user")
-            if now != pending["saves"]:
-                told.append(f"the saves are not the ones from before the test. If nobody played since then, report this. The copy from before: {pending['backup']}/savedata")
-            if not finished:
-                told += self.rescue(pending)
-            backup = f"{pending['backup']}/app.apk"
-            if os.path.exists(backup) and d.apk()[1] in pending["installed"]:
-                d.install(backup)
-        self.away(f"{COPY}-*")
-        if pending:
-            os.remove(self.pending)
-            if os.path.exists(backup):
-                os.remove(backup)       # 30 MB, and the app is back on the device
-            self.tidy()
+            told += self.put_app_back(pending)
+            back = d.app()[1] == pending["app"]
+            os.remove(self.pending)         # after the last command for the device: what was told until here is not lost
+            if back and os.path.exists(pending["apk"]):
+                os.remove(pending["apk"])       # 30 MB, and exactly this app is on the device
+        else:
+            told.append("the test that broke off was started on another computer: if the app should be another version, install it again")
         return told
 
-    def rescue(self, pending):
-        """When the computer was gone, the owner may have played on a copy without knowing: those saves are kept."""
-        told = []
-        for name in self.device.sh(f"cd {self.device.files} && ls -d {COPY}-last {COPY}-old {COPY}-new 2>/dev/null").split():
-            saves = self.hashes(name)
-            if saves and saves != pending["saves"]:
-                to = f"{pending['backup']}/{name}"
-                shutil.rmtree(to, ignore_errors=True)      # half of it, when the cable was pulled here
-                os.makedirs(to)
-                self.device.adb("pull", f"{self.device.files}/{name}/savedata", to, timeout=300)
-                told.append(f"the game changed the copy of the saves (normal for a test). If somebody played on the device since the test broke off, that progress is in {to}")
-        return told
-
-    def tidy(self, keep=10):
-        """Old backups go, the newest ones stay."""
-        folder = f"{self.state}/backups"
-        for name in sorted(os.listdir(folder))[:-keep]:
-            shutil.rmtree(f"{folder}/{name}")
+    def put_app_back(self, pending):
+        d, apk = self.device, pending["apk"]
+        installed = d.app()[1]
+        if installed != pending["app"] and installed not in pending["installed"]:
+            return [f"the app on the device is not the one from before the test ({pending['version'][1]}) and not from the test: somebody installed it since, and it stays"]
+        if not os.path.exists(apk) or file_hash(apk) != pending["app"]:
+            if installed == pending["app"]:
+                return []
+            raise Refused(f"the saves are back, but the app is not: its backup {apk} is missing or damaged. Install version {pending['version'][1]} again")
+        d.install(apk)
+        if d.app()[1] != pending["app"]:
+            raise Failed(f"the saves are back, but the app is not. It is here: {apk}")
+        return []
