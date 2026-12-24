@@ -312,7 +312,7 @@ def main():
                         say(f"NOTE: {line}")
                     if not told:
                         say("the owner's saves are unchanged, and the app from before is back")
-            except (NoDevice, Refused, Failed) as e:
+            except (NoDevice, Refused, Failed, OSError) as e:      # OSError: no space on this computer, for example
                 problem = e         # the report of finished runs is still written
             signal.signal(signal.SIGINT, signal.default_int_handler)
         if runs:
@@ -326,7 +326,7 @@ def main():
     except KeyboardInterrupt:
         say("stopped")
         problem = problem or "stopped"
-    except (NoDevice, Refused, Failed) as e:
+    except (NoDevice, Refused, Failed, OSError) as e:
         say(f"the test could not be done: {e}")
         problem = problem or "not done"
     if isinstance(problem, Exception):

@@ -232,6 +232,24 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.command("--restore")[0], 0)
         self.w.check_owners_back(broken=True)
 
+    def test_no_space_on_the_computer(self):
+        """In the middle of a run, and while the saves are put back: the owner must be told what to do in the second case."""
+        full = OSError(28, "No space left on device")
+
+        def run(kind, side):
+            raise full
+        code, said = self.command("installed", "--quick", run=run)
+        self.assertEqual(code, 2)
+        self.assertIn("No space left", said)
+        self.assertNotIn("NOT PUT BACK YET", said)
+        with mock.patch.object(thor_test.Saves, "put_app_back", side_effect=full):
+            code, said = self.command("installed", "--quick")
+        self.assertEqual(code, 2)
+        self.assertRegex(said, "NOT PUT BACK YET.*No space left(.|\\n)*--restore")
+        self.assertEqual(len(self.reports()), 3)        # the runs were finished
+        self.assertEqual(self.command("--restore")[0], 0)
+        self.w.check_owners_back(broken=True)
+
     def test_no_test_right_after_a_rescue(self):
         self.w.open().set_aside()
         self.w.play("hours on the train")
