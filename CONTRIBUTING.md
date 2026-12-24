@@ -61,13 +61,14 @@ It starts the game six times (old, new, new, old, then once each through the men
 | Picture | Meaning |
 |---|---|
 | same | nothing is missing at this place |
-| look | something small is different: look at the red frames |
+| look | something small is different, or only in one of the pictures: look at the red frames |
 | DIFFERENT | something big is missing, or too much. Do not trust the frame rates |
 
 - **It needs** the game in the app and a save, the on-screen buttons at their normal places, and for another version than the installed one also the signing key and Android's build tools (README.md, Build the app).
-- **Your saves are safe.** The game only gets copies. Your folder is renamed meanwhile, and checked against a backup at the end. If the cable was pulled, connect it and run `tools/thor-test.py --restore`.
-- **The installed app comes back afterwards.** The tested version gets the installed one's version code, because Android cannot go back to a lower one without deleting the game and the saves.
-- **What it cannot reach** from that save is listed in the report: a ride, the forest, a tower, a fight, death. Small things can escape it too, for example missing sun shadows. Play those yourself before you mark a version as stable.
+- **Your saves are safe.** The game only gets copies. Your folder is renamed meanwhile, and checked against a backup at the end. No folder with saves is deleted before a copy of it on your computer was compared file by file, and those copies stay in `~/.android/macadamia/thor-test`.
+- **If a test breaks off** (a pulled cable, for example), do not play before you ran `tools/thor-test.py --restore`: the game still has the copy. If somebody did play, those saves are kept too, and the test tells you where instead of starting again.
+- **The installed app comes back afterwards.** The tested version gets the installed one's version code, because Android cannot go back to a lower one without deleting the game and the saves. An APK of another app or with another signature is refused before anything is changed.
+- **What it cannot reach** from that save is listed in the report: a ride, the forest, a tower, a fight, death. The walk and the camera turn end a little elsewhere each time: the report shows them side by side, compare them yourself. Small things can escape it too, for example missing sun shadows. Play those yourself before you mark a version as stable.
 - `python3 -m unittest discover -s tests/thor` tests all of this without a phone.
 
 `scripts/release.sh` still makes a release by hand on the Mac. Its first lines list the options.
