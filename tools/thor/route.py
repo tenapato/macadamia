@@ -7,16 +7,18 @@ from .game import CROSS, DOWN, LEFT, OPTIONS, RIGHT, WORLD, Stuck
 
 # What each section is called in the report, and how its pictures are compared: "place" (every run stands at the same place), "film" (it goes on by itself:
 # only with pictures of about the same moment), or None (the runs end at different places: somebody has to look). The number is how many tiles good runs
-# of one version differ by there (picture.py): after a walk, and with the hero and the sky filling the picture, it is more than standing still.
+# of one version differ by there (picture.py): with the hero and the sky filling the picture it is more than standing still. The last one: whether the
+# frame rate is measured there. The walk is not compared: a stutter makes it end nearer or farther, and good runs then differ as much as if things were missing.
 SECTIONS = {
-    "shrine": ("In front of the Shrine", "place", 8),
-    "up": ("Camera up, to the top of the Shrine", "place", 24),
-    "down": ("Camera down, to grass, rocks and flowers", "place", 8),
-    "walk": ("Walk through the field to the Shrine", "place", 24),
-    "turn": ("Camera turned to the side", None, 0),
-    "film": ("Opening cutscene", "film", 8),
-    "inside": ("Inside the Shrine, loaded with Continue", "place", 8),
+    "shrine": ("In front of the Shrine", "place", 8, True),
+    "up": ("Camera up, to the top of the Shrine", "place", 28, False),
+    "down": ("Camera down, to grass, rocks and flowers", "place", 12, False),
+    "walk": ("Walk through the field to the Shrine", None, 0, True),
+    "turn": ("Camera turned to the side", None, 0, True),
+    "film": ("Opening cutscene", "film", 8, True),
+    "inside": ("Inside the Shrine, loaded with Continue", "place", 8, True),
 }
+MENU = ("film", "inside")      # reached through the menu, in runs of their own
 UNAVAILABLE = [
     ("Field ride", "the horse walks about by itself, so touches at fixed times often miss it"),
     ("Forest crossing", "minutes of riding away, and a small difference in the way ends somewhere else"),
@@ -40,14 +42,14 @@ def world(game):
         time.sleep(10)
     game.stick(RIGHT, 0, 1, 3)      # the camera stops at its limit, so this always ends at the same place
     time.sleep(0.7)
-    shots(game, "up", 2)
+    shots(game, "up", 3)
     game.stick(RIGHT, 0, -1, 4)
     time.sleep(0.7)
-    shots(game, "down", 2)
+    shots(game, "down", 3)
     with game.section("walk"):
         game.stick(LEFT, 0, 1, 7)
     time.sleep(1)
-    shots(game, "walk", 2)
+    shots(game, "walk", 3)
     with game.section("turn"):
         game.stick(RIGHT, 1, 0, 5)
     shots(game, "turn", 1)

@@ -123,11 +123,20 @@ def score(tiles):
     return sum(v > OTHER for v in tiles)
 
 
+def middle(scores):
+    return sorted(scores)[len(scores) // 2]     # of two the worse one
+
+
+def odd(score, normal):
+    """One picture that is far from normal, whatever the others of its run are."""
+    return score >= max(LOOK, normal * 2 + 10)
+
+
 def verdict(scores, normal=0):
     """"same", "look" (something small, or something that moves) or "DIFFERENT", for the scores of one run's pictures of one place. The middle one counts:
     something that is missing is missing in all of them, but the horse or an animation can spoil one. normal: the same for good runs among themselves."""
-    n = sorted(scores)[(len(scores) - 1) // 2]
-    return "same" if n <= max(SAME, normal * 1.5) else "look" if n < max(LOOK, normal * 2 + 10) else "DIFFERENT"
+    n = middle(scores)
+    return "same" if n <= max(SAME, normal * 1.5) else "DIFFERENT" if odd(n, normal) else "look"
 
 
 def marked(data, tiles):

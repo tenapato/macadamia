@@ -3,12 +3,14 @@
 import getpass, html, os, re
 
 SLOW = 50.0     # ms: a frame that is felt as a stutter
+COUNTS = 3.0    # %: a smaller difference is none
+ALONE = 15.0    # %: slower by so much in one pair of runs alone: somebody has to look
 
 
 def numbers(section):
-    """The figures of one section of one run; None when the screen showed too few frames to say anything."""
+    """The figures of one section of one run; None when the screen showed too few frames to say anything, or none for a good part of the time."""
     t = sorted(section["intervals_ms"])
-    if len(t) < 20:
+    if len(t) < 20 or sum(t) < section["seconds"] * 600:
         return None
     p, total = section["probes"], sum(t)
     of = lambda key: [q[key] for q in p if q.get(key) is not None]
@@ -24,13 +26,17 @@ def numbers(section):
 def speed(old, new):
     """Compares frame rates, {kind of start: FPS} each: a cold start only with a cold one. (text, change in %). The runs alternate (old, new, new, old), so a
     device that gets hotter meanwhile slows one side in the first pair and the other side in the second: a real difference is in both pairs."""
-    changes = [(new[kind] / old[kind] - 1) * 100 for kind in old if kind in new]
+    changes = {kind: (new[kind] / old[kind] - 1) * 100 for kind in old if kind in new}
     if not changes:
         return "not measured", None
-    change = sum(changes) / len(changes)
-    if len(changes) < 2:
+    each, change = list(changes.values()), sum(changes.values()) / len(changes)
+    if len(each) > 1 and (max(each) < -COUNTS or min(each) > COUNTS):
+        return ("faster" if change > 0 else "SLOWER"), change
+    if min(each) < -ALONE:
+        return f"SLOWER in the {min(changes, key=changes.get)} start", change
+    if len(each) < 2:
         return "one run each: no verdict", change
-    limit = max(3.0, max(changes) - min(changes))
+    limit = max(COUNTS, max(each) - min(each))
     if abs(change) <= limit:
         return f"no difference (less than {limit:.0f} % does not count here)", change
     return ("faster" if change > 0 else "SLOWER"), change
@@ -79,15 +85,20 @@ def summary(result):
     return "\n".join(out) + "\n"
 
 
-def private_words():
-    return {w for w in (getpass.getuser(), os.path.basename(os.path.expanduser("~"))) if len(w) > 2}
+def without_path(setting):
+    """NAME=value for the report: a value with a folder in it can name a person or a computer."""
+    name, _, value = setting.partition("=")
+    return f"{name}=(path removed)" if re.search(r"[/\\~]", value) else setting
 
 
-def clean(text, *more):
-    """Fails rather than write something private into the summary."""
-    for word in private_words() | {w for w in more if w and len(w) > 2}:
-        text = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", "(removed)", text)
-    return re.sub(r"/(?:Users|home)/\S+", "(path removed)", text)
+def clean(text, *private):
+    """The text without the user of this computer, the given words (the device's serial number, the player's name) in any spelling, and paths up to the end of
+    their part of the line: a path can have spaces."""
+    text = re.sub(r"(?:file:/*|~)?/(?:Users|home|Volumes|private|var|tmp|opt|mnt|media|sdcard|storage|data)/[^\n|`<>\"]*", "(path removed) ", text, flags=re.I)
+    for word in {getpass.getuser(), os.path.basename(os.path.expanduser("~")), *private}:
+        if word and len(word.strip()) > 2:
+            text = re.sub(rf"(?<![^\W_]){re.escape(word.strip())}(?![^\W_])", "(removed)", text, flags=re.I)
+    return text
 
 
 CSS = """

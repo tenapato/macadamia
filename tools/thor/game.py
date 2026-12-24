@@ -3,7 +3,7 @@
 import os, re, shlex, threading, time
 from contextlib import contextmanager
 
-from .device import APP, NoDevice
+from .device import APP, MARK, Failed, NoDevice
 
 BASE = "doIndexBufferCulling=0 doSunShadowIndexBufferCulling=0 skipSplash=1"     # as tools/bench-game.sh
 WORLD = "st_gameflow() starting game"       # the game's own line when a world starts
@@ -33,21 +33,23 @@ class Game:
 
     # ---- the start, the end ---------------------------------------------------------------------------
 
-    def start(self, nointro, note_pid=lambda pid: None):
-        d = self.d
+    def start(self, nointro, saves):
+        d, f = self.d, self.d.files
         env = dict(self.env)
         if nointro:
             env["SOTC_CVARS"] += " nointro"
         d.write("env.txt", "".join(f"{k}={v}\n" for k, v in env.items()))
-        d.sh(f"am force-stop {APP}; rm -f {d.files}/user/last_run.log {d.files}/user/thor-test-shot; logcat -c")
-        self.begin, self.pid = time.time(), None
-        d.sh(f"am start -n {APP}/.HomeActivity --ez play true", check=True)
+        # Nothing of an earlier run may be taken for this one.
+        d.sh(f"am force-stop {APP} && rm -f {f}/user/last_run.log {f}/user/thor-test-shot {f}/m0-report.txt {f}/user/gpu/screenshots/*.png")
+        self.since = d.sh("date '+%m-%d %H:%M:%S.000'")
+        self.begin, self.pid, saves.pid = time.time(), None, "?"
+        d.sh(f"[ -e {f}/user/{MARK} ] && am start -n {APP}/.HomeActivity --ez play true")      # never on the owner's own folder
         while not self.pid:
             if time.time() - self.begin > 20:
                 raise Stopped("the game's process did not start")
             time.sleep(0.5)
             self.pid = d.game() or None
-        note_pid(self.pid)
+        saves.pid = self.pid
 
     def alive(self):
         now = self.d.game()
@@ -56,7 +58,7 @@ class Game:
 
     def log(self, text):
         """How many lines of the game's log have this text."""
-        out = self.d.sh(f"grep -acF {shlex.quote(text)} {self.d.files}/user/last_run.log")
+        out = self.d.ask(f"grep -acF {shlex.quote(text)} {self.d.files}/user/last_run.log")[1]
         return int(out) if out.isdigit() else 0
 
     def until(self, text, limit, count=1):
@@ -70,7 +72,7 @@ class Game:
 
     def exit_reason(self):
         """What Android noted about the end of this process; "" while it runs."""
-        out = self.d.sh(f"dumpsys activity exit-info {APP}", timeout=30)
+        out = self.d.ask(f"dumpsys activity exit-info {APP}", timeout=30)[1]
         for part in out.split("ApplicationExitInfo #")[1:]:
             if re.search(rf"\bpid={self.pid}\b", part):
                 reason, status = re.search(r"reason=(\d+ \([^)]*\))", part), re.search(r"status=(-?\d+)", part)
@@ -82,11 +84,12 @@ class Game:
         d, why = self.d, ""
         if d.game() != self.pid:
             why = self.exit_reason() or "no reason given by Android"
-        for name, command in (("last_run.log", f"cat {d.files}/user/last_run.log"), ("m0-report.txt", f"cat {d.files}/m0-report.txt"), 
-                              ("logcat.txt", f"logcat -d -v threadtime --pid={self.pid}; logcat -d -v threadtime -s DEBUG libc lowmemorykiller")):
+        since = f"logcat -d -v threadtime -T {shlex.quote(self.since)}"
+        for name, command in (("last_run.log", f"cat {d.files}/user/last_run.log"), ("m0-report.txt", f"cat {d.files}/m0-report.txt"),
+                              ("logcat.txt", (f"{since} --pid={self.pid}; " if self.pid else "") + f"{since} -s DEBUG libc lowmemorykiller")):      # not what other apps wrote
             with open(f"{self.folder}/{name}", "wb") as f:
-                f.write(d.adb("exec-out", command, binary=True, check=False))
-        d.sh(f"am force-stop {APP}; rm -f {d.files}/env.txt")
+                f.write(d.adb("exec-out", f"( {command} ) 2>/dev/null", binary=True))
+        d.sh(f"am force-stop {APP} && rm -f {d.files}/env.txt")
         return why
 
     # ---- touch ----------------------------------------------------------------------------------------
@@ -104,12 +107,15 @@ class Game:
     def shot(self, name):
         """Saves the game's own picture, without the app's bar and buttons on it."""
         d, there = self.d, f"{self.d.files}/user/gpu/screenshots"
-        d.sh(f"rm -f {there}/*.png; touch {d.files}/user/thor-test-shot")
+        d.sh(f"rm -f {there}/*.png")
+        before = d.names("user/gpu/screenshots")        # one that was still being written: not the new one
+        d.sh(f"touch {d.files}/user/thor-test-shot")
         end, size = time.time() + 15, None
         while time.time() < end:
-            found = d.sh(f"stat -c '%s %n' {there}/*.png 2>/dev/null | head -1").split(" ", 1)
+            new = sorted(n for n in d.names("user/gpu/screenshots") - before if n.endswith(".png"))
+            found = d.ask(f"stat -c '%s %n' {there}/{shlex.quote(new[0])}")[1].split(" ", 1) if new else [None]
             if len(found) == 2 and int(found[0]) and found[0] == size:      # it does not grow any more
-                data = d.adb("exec-out", f"cat '{found[1]}'", binary=True)
+                data = d.adb("exec-out", f"cat {shlex.quote(found[1])}", binary=True)
                 if data.endswith(b"IEND\xaeB`\x82"):
                     with open(f"{self.folder}/{name}.png", "wb") as f:
                         f.write(data)
@@ -132,18 +138,18 @@ class Game:
 
     def threads(self):
         """{(thread, name): (ms on a core, ms ready but waiting for a core)}"""
-        out = self.d.sh(f"cat /proc/{self.pid}/task/*/stat 2>/dev/null; grep -H . /proc/{self.pid}/task/*/schedstat 2>/dev/null", timeout=30)
+        out = self.d.ask(f"cat /proc/{self.pid}/task/*/stat 2>/dev/null; grep -H . /proc/{self.pid}/task/*/schedstat 2>/dev/null", timeout=30)[1]
         times = {m[1]: (int(m[2]) / 1e6, int(m[3]) / 1e6) for m in re.finditer(r"/task/(\d+)/schedstat:(\d+) (\d+)", out)}
         return {(m[1], m[2]): times.get(m[1], (sum(map(int, m[3].split()[10:12])) * 10.0, 0.0)) for m in re.finditer(r"^(\d+) \((.*)\) \w ([\d -]+)$", out, re.M)}
 
     def probe(self):
         """New frame times since the last call, and the state of the device."""
         if not self.layer:
-            names = [n for n in self.d.sh("dumpsys SurfaceFlinger --list").split("\n") if "GameActivity" in n and "SurfaceView" in n and "Background" not in n]
+            names = [n for n in self.d.ask("dumpsys SurfaceFlinger --list")[1].split("\n") if "GameActivity" in n and "SurfaceView" in n and "Background" not in n]
             self.layer = next((n for n in names if "BLAST" in n), names[0] if names else None)
-        out = self.d.sh(f"pidof {APP}:game; echo ==; dumpsys SurfaceFlinger --latency '{self.layer}'; echo ==; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/class/kgsl/kgsl-3d0/gpuclk; echo ==; "
+        out = self.d.ask(f"pidof {APP}:game; echo ==; dumpsys SurfaceFlinger --latency '{self.layer}'; echo ==; cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/class/kgsl/kgsl-3d0/gpuclk; echo ==; "
                         f"grep -E 'MemAvailable|SwapFree' /proc/meminfo; grep -E 'VmRSS|VmSwap' /proc/{self.pid}/status; cat /sys/class/kgsl/kgsl/proc/{self.pid}/kernel; echo ==; "
-                        "cd /sys/class/thermal; grep -H . thermal_zone*/type thermal_zone*/temp 2>/dev/null; cat /sys/class/power_supply/battery/temp", timeout=30)
+                        "cd /sys/class/thermal; grep -H . thermal_zone*/type thermal_zone*/temp 2>/dev/null; cat /sys/class/power_supply/battery/temp", timeout=30)[1]
         part = [p.strip() for p in (out + "\n==\n==\n==\n==\n").split("==")]
         shown = [int(line.split()[1]) for line in part[1].split("\n") if re.fullmatch(r"\d+\s+\d+\s+\d+", line)]
         gpu, mem = re.findall(r"\d+", part[2]), dict(re.findall(r"(\w+):\s+(\d+)", part[3]))
@@ -164,10 +170,12 @@ class Game:
         cpu, begin = self.threads(), time.time()
 
         def watch():
-            while not stop.wait(1.8):       # Android keeps the times of the last 128 frames
+            due = time.time() + 1.3
+            while not stop.wait(max(0.2, due - time.time())):       # Android keeps the times of the last 128 frames: 2.1 s at 60 FPS
+                due = time.time() + 1.3
                 try:
                     probes.append(self.probe())
-                except NoDevice:
+                except (NoDevice, Failed):
                     return
         t = threading.Thread(target=watch)
         t.start()
@@ -179,13 +187,19 @@ class Game:
             t.join()
         after = self.threads()
         probes.append(self.probe())
-        last = max(old["frames"], default=0)
-        frames = sorted({f for p in probes for f in p["frames"] if f >= last})
+        intervals, last = [], max(old["frames"], default=0)
+        for p in probes:
+            shown = sorted(p["frames"])
+            if shown and shown[0] > last:       # frames in between are lost: that is no long frame
+                last = shown[0]
+            new = [last] + [t for t in shown if t > last]
+            intervals += [round((b - a) / 1e6, 2) for a, b in zip(new, new[1:])]
+            last = new[-1]
         work = {}
         for key, (ran, waited) in after.items():
             before = cpu.get(key, (0.0, 0.0))
             a, b = work.get(key[1], (0.0, 0.0))
             work[key[1]] = (a + ran - before[0], b + waited - before[1])
-        self.sections.append({"name": name, "seconds": round(seconds, 1), "intervals_ms": [round((b - a) / 1e6, 2) for a, b in zip(frames, frames[1:])],
+        self.sections.append({"name": name, "seconds": round(seconds, 1), "intervals_ms": intervals,
                               "threads": {n: [round(a), round(b)] for n, (a, b) in work.items() if a > 5}, "probes": [{k: v for k, v in p.items() if k != "frames"} for p in probes]})
         self.alive()
