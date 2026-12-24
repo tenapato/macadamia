@@ -82,6 +82,7 @@ cmake --build build/app-tests > /dev/null
 build/app-tests/sotc_tests
 android/tests/saves.sh
 android/tests/java.sh
+python3 -m unittest discover -s tests/thor
 if ((device)); then
     # The phone runs the released files: the unpacked zip, and the APK.
     python3 -u tests/recomp/run.py --device --phone-tool "$out/check/$name" | tee "$out/tests.txt"
