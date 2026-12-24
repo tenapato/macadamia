@@ -8,6 +8,7 @@ import os, shutil, subprocess, sys, tempfile, unittest
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
+from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from thor.device import APP, COPY, MARK, OWNER, Device, Failed, NoDevice, Refused, Saves, file_hash, tree
 
@@ -16,8 +17,13 @@ BIN = """#!/bin/sh
 case $(basename "$0") in
 dumpsys) echo "    versionCode=1000 minSdk=31"; echo "    versionName=0.10.0";;
 pm) [ "$2" = android ] || [ -e "$FAKE/base.apk" ] || exit 1; echo "package:$FAKE/base.apk";;
-am) rm -f "$FAKE/playing";;
-pidof) cat "$FAKE/playing" 2>/dev/null;;
+am) [ ! -e "$FAKE/playing" ] || echo 2 > "$FAKE/ending";;       # it is gone a moment later, as a game of several GB
+pidof)
+    cat "$FAKE/playing" 2>/dev/null || exit 1
+    if [ -e "$FAKE/ending" ]; then
+        read n < "$FAKE/ending"
+        if [ $n = 0 ]; then rm "$FAKE/playing" "$FAKE/ending"; else echo $((n - 1)) > "$FAKE/ending"; fi
+    fi;;
 sha256sum) exec shasum -a 256 "$@";;
 esac
 """
@@ -115,8 +121,11 @@ class World:
             assert (self.files / "user" / MARK).read_text() == side
             assert (self.files / "user/savedata/1/GAME A/progress").read_text() == "hours of play"
             assert not cold or not (self.files / "user/gpu/shaders").exists()
+            s.pid = "77"
+            Path(f"{self.root}/playing").write_text(s.pid)      # as Game.start() and finish() do it
             (self.files / "user/gpu/shaders").write_text("of the test")
             self.play(f"written by the test on {side}")
+            self.device.stop_game()
             s.note_run()
         return s.put_back()
 
@@ -135,6 +144,8 @@ class World:
     def restore(self):
         """The next starts, until one has nothing more to tell. Returns what they told."""
         told = []
+        for name in ("playing", "ending"):      # somebody closed the game before
+            Path(f"{self.root}/{name}").unlink(missing_ok=True)
         while more := self.open().put_back():
             told += more
         return told
@@ -216,6 +227,38 @@ def restore_broken_off(n, how):
         w.close()
 
 
+def lease_over_broken_off(n, how):
+    """The lease of the other script is over in the middle of a test, and the cleaning up breaks off at command n. None when it was over before that."""
+    w = World()
+    try:
+        shutil.copytree(w.files / "user", w.files / "user.owner")
+        s = w.open(in_lease=True)
+        s.set_aside()
+        s.use("new")
+        s.install(f"{w.root}/other.apk")
+        w.play("on the copy")
+        shutil.rmtree(w.files / "user")
+        os.rename(w.files / "user.owner", w.files / "user")
+        w.play("by the owner")
+        shutil.copy(f"{w.root}/other.apk", f"{w.root}/base.apk")
+        owners = tree(w.files / "user")
+        w.device.count, w.device.fail_at, w.device.how = 0, n, how
+        for _ in (1, 2):
+            try:
+                w.open().put_back()
+            except (NoDevice, Failed, Refused):
+                pass
+            assert tree(w.files / "user") == owners and Path(f"{w.root}/base.apk").read_text() == "the tested app", "touched what is the owner's"
+            over, w.device.fail_at = w.device.count < n, None
+        assert w.open().put_back() == [] and not os.path.exists(w.saves.pending), "not finished"
+        assert {p.name for p in w.files.iterdir()} <= {"user", f"{COPY}-left"}, "something was left"
+        return None if over else ""
+    except Exception as e:
+        return f"command {n}, {how}: {type(e).__name__} {e}"
+    finally:
+        w.close()
+
+
 class SavesTest(unittest.TestCase):
     def setUp(self):
         w = self.w = World()
@@ -262,6 +305,18 @@ class SavesTest(unittest.TestCase):
         with self.assertRaises(Failed):
             s.set_aside()
         self.assertFalse((self.files / OWNER).exists())
+
+    def test_a_search_that_breaks_is_not_a_no(self):
+        s = self.open()
+        grep = Path(f"{self.root}/bin/grep")
+        for code in (2, 137):
+            grep.write_text(f"#!/bin/sh\nexit {code}\n")
+            grep.chmod(0o755)
+            with self.assertRaises(Failed):
+                s.hashes("user")
+        grep.unlink()
+        shutil.rmtree(self.files / "user/savedata")
+        self.assertIsNone(s.hashes("user"))
 
     def test_a_real_folder_that_cannot_be_read_stays(self):
         self.open().set_aside()
@@ -346,6 +401,27 @@ class SavesTest(unittest.TestCase):
         s.put_back()
         self.w.check_owners_back()
 
+    def test_a_game_that_takes_a_moment_to_end(self):
+        s = self.open()
+        s.set_aside()
+        playing, ending = Path(f"{self.root}/playing"), Path(f"{self.root}/ending")
+        playing.write_text("55")            # somebody just closed it: it is not refused
+        ending.write_text("3")
+        s.use("new")
+        playing.write_text("56")
+        s.pid = "56"
+        self.device.stop_game()
+        self.assertFalse(playing.exists())  # really gone, not only told to go
+        with mock.patch.object(Device, "ENDS_IN", 0.5):
+            playing.write_text("57")
+            s.pid = "57"
+            self.device.change = lambda c: c.replace("am force-stop", "true")
+            with self.assertRaisesRegex(Failed, "does not close"):
+                s.put_back()
+            self.device.change = lambda c: c
+        s.put_back()
+        self.w.check_owners_back()
+
     # ---- folders of others ----------------------------------------------------------------------------
 
     def test_two_different_folders_are_left_alone(self):
@@ -410,6 +486,103 @@ class SavesTest(unittest.TestCase):
         self.assertEqual(len(self.open().put_back()), 2)
         self.w.check_owners_back()
         self.assertTrue(self.w.anywhere("in the old leftover") and self.w.anywhere("played on"))
+
+    def lease_ends(self, text="played by the owner"):
+        """The other script puts the owner's folder back, as it does when its lease is over, and the owner plays."""
+        if (self.files / "user").exists():
+            os.rename(self.files / "user", self.files / "old-test-user")
+        os.rename(self.files / "user.owner", self.files / "user")
+        self.w.play(text)
+        Path(f"{self.root}/base.apk").write_text("the app of the owner")
+        return tree(self.files / "user")
+
+    def in_lease(self):
+        shutil.copytree(self.files / "user", self.files / "user.owner")
+        s = self.open(in_lease=True)
+        s.set_aside()
+        s.use("new")
+        s.install(f"{self.root}/other.apk")
+        return s
+
+    def test_the_lease_ends_in_the_middle(self):
+        s = self.in_lease()
+        self.w.play("on the copy")
+        s.note_run()
+        owners = self.lease_ends()
+        with self.assertRaisesRegex(Refused, "lease is over"):
+            s.use("old")
+        with self.assertRaisesRegex(Refused, "lease is over"):
+            s.install(f"{self.root}/other.apk")
+        Path(f"{self.root}/playing").write_text("5")        # the owner plays: nothing of that is closed
+        told = s.put_back()
+        self.assertIn("lease is over", told[0])
+        self.assertEqual(tree(self.files / "user"), owners)
+        self.assertEqual(Path(f"{self.root}/base.apk").read_text(), "the app of the owner")
+        self.assertTrue(Path(f"{self.root}/playing").exists() and not Path(f"{self.root}/ending").exists())
+        self.assertEqual(sorted(p.name for p in self.files.iterdir()), ["old-test-user", "user"])
+        self.assertFalse(os.path.exists(s.pending))
+
+    def test_the_lease_ends_and_the_tested_app_is_the_owners(self):
+        """The test had another app before it: that one must not go over the owner's, which is also the one that was tested."""
+        s = self.in_lease()
+        self.lease_ends()
+        shutil.copy(f"{self.root}/other.apk", f"{self.root}/base.apk")
+        self.open().put_back()
+        self.assertEqual(Path(f"{self.root}/base.apk").read_text(), "the tested app")
+
+    def test_the_lease_ends_and_another_one_begins(self):
+        s = self.in_lease()
+        self.lease_ends()
+        os.rename(self.files / "user", self.files / "user.owner")
+        shutil.copytree(self.files / "user.owner", self.files / "user")
+        self.w.play("by the other test")
+        others = tree(self.files / "user"), tree(self.files / "user.owner")
+        self.assertIn("lease is over", s.put_back()[0])
+        self.assertEqual((tree(self.files / "user"), tree(self.files / "user.owner")), others)
+        self.assertEqual(Path(f"{self.root}/base.apk").read_text(), "the app of the owner")
+
+    def test_the_lease_is_over_and_the_cleaning_up_breaks_off(self):
+        done = every(lease_over_broken_off, [(n, how) for n in range(1, 40) for how in ("before", "after", "error")])
+        self.assertEqual([d for d in done if d], [])
+        self.assertIn(None, done)
+
+    def test_another_lease_after_a_half_restore(self):
+        """"user" was put back, the app not yet, and then the other script gave the device to somebody else."""
+        s = self.in_lease()
+        with mock.patch.object(Saves, "put_app_back", side_effect=NoDevice("unplugged")), self.assertRaises(NoDevice):
+            s.put_back()
+        Path(f"{self.root}/base.apk").write_text("the tested app")
+        s.note(app="0" * 64)                # the test had started with another app
+        self.assertIn("not put back", s.put_back()[-1])
+        self.assertEqual(Path(f"{self.root}/base.apk").read_text(), "the tested app")
+
+    def test_the_lease_is_gone_and_so_is_the_owners_folder(self):
+        s = self.in_lease()
+        shutil.rmtree(self.files / "user.owner")
+        before = tree(self.files)
+        with self.assertRaisesRegex(Refused, "Nothing was changed"):
+            s.put_back()
+        self.assertEqual(tree(self.files), before)
+
+    def test_in_lease_without_a_lease(self):
+        with self.assertRaisesRegex(Refused, "lease is over"):
+            self.open(in_lease=True).set_aside()
+        self.w.check_owners_back()
+
+    def test_the_other_script_comes_in_the_middle(self):
+        """It takes the test's copy for the owner's folder. Until it is done, nothing is put back; then everything."""
+        s = self.open()
+        s.set_aside()
+        os.rename(self.files / "user", self.files / "user.owner")
+        shutil.copytree(self.files / "user.owner", self.files / "user")
+        before = tree(self.files)
+        with self.assertRaisesRegex(Refused, "user.owner"):
+            s.put_back()
+        self.assertEqual(tree(self.files), before)
+        shutil.rmtree(self.files / "user")
+        os.rename(self.files / "user.owner", self.files / "user")
+        self.open().put_back()
+        self.w.check_owners_back()
 
     # ---- the app --------------------------------------------------------------------------------------
 

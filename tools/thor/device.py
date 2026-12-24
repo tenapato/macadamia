@@ -37,6 +37,8 @@ class Refused(Exception):
 
 
 class Device:
+    ENDS_IN = 5.0       # s: a game that was closed has several GB to give back before its process is gone
+
     def __init__(self, files=FILES):
         self.files = files
 
@@ -131,6 +133,19 @@ class Device:
             raise Failed(f"cannot see whether the game runs: {out or code}")
         return out
 
+    def ends(self, but=()):
+        """Waits a moment for the running game to end. The process that is still there after it (or one of "but", at once), or "" """
+        end = time.time() + self.ENDS_IN
+        while (pid := self.game()) and pid not in but and time.time() < end:
+            time.sleep(0.2)
+        return pid
+
+    def stop_game(self):
+        """Closes the game, and comes back when it is really gone."""
+        self.sh(f"am force-stop {APP}")
+        if self.ends():
+            raise Failed("the game does not close")
+
 
 def file_hash(path):
     with open(path, "rb") as f:
@@ -171,8 +186,9 @@ class Saves:
 
     def hashes(self, folder):
         """The checksums of the files in "savedata" of a folder on the device; None when there is no savedata. Every file, or an error."""
-        out = self.device.sh(f"cd {shlex.quote(f'{self.device.files}/{folder}')} && all=$(ls -A) && if echo \"$all\" | grep -qx savedata; then "
-                             f"list=$(find savedata -type f) && find savedata -type f -exec sha256sum {{}} + && echo \"files $(echo \"$list\" | grep -c .)\"; else echo none; fi", timeout=120)
+        out = self.device.sh(f"cd {shlex.quote(f'{self.device.files}/{folder}')} && all=$(ls -A) && {{ echo \"$all\" | grep -qx savedata; case $? in "
+                             f"0) list=$(find savedata -type f) && find savedata -type f -exec sha256sum {{}} + && echo \"files $(echo \"$list\" | grep -c .)\";; "
+                             "1) echo none;; *) false;; esac; }", timeout=120)       # 1: it is not there. More: grep itself broke
         *lines, last = out.split("\n")
         if last == "none" and not lines:
             return None
@@ -262,23 +278,29 @@ class Saves:
 
     def nobody_plays(self):
         """Closes the game that this process started. Any other one is somebody's, or was left behind by a test and may have been played since."""
-        if self.device.game() not in ("", self.pid) and self.pid != "?":
+        if self.pid != "?" and self.device.ends(but=[self.pid]) not in ("", self.pid):
             raise Refused("a game is running that this test did not start. If somebody plays: save in the game first. Then close it "
                           f"(or: adb shell am force-stop {APP}) and start this again")
-        self.device.sh(f"am force-stop {APP}")
+        self.device.stop_game()
         self.pid = None
-        if self.device.game():
-            raise Failed("the game does not close")
+
+    def lease_holds(self):
+        """In a lease of the other script "user" is only a copy, and the owner's folder is LEASE. When that is gone the lease is over: "user" and the app are the
+        owner's again."""
+        if LEASE not in self.device.names():
+            raise Refused(f"the lease is over: there is no folder \"{LEASE}\" any more. \"user\" and the app are not touched")
 
     # ---- out of the way -------------------------------------------------------------------------------
 
     def set_aside(self):
         """Backs up, checks the backup, and gives the app a copy. The owner's folder is complete under one of its two names at every moment."""
         d, f = self.device, self.device.files
-        if d.game():
+        if d.ends():
             raise Refused("the game is running: close it first (is somebody playing?)")
         names = d.names()
-        if LEASE in names and not self.in_lease:
+        if self.in_lease:
+            self.lease_holds()
+        elif LEASE in names:
             raise Refused(f"{f} has a folder \"{LEASE}\": the developers' other script uses the device, or broke off. The owner's saves are in there, \"user\" is only a copy")
         if "user" not in names:
             raise Refused(f"{f} has no folder \"user\": start the app and the game once")
@@ -297,11 +319,12 @@ class Saves:
             if file_hash(apk + ".part") != app:
                 raise Failed("the backup of the installed app is not the same as the app on the device")
             os.replace(apk + ".part", apk)
-        self.note({"backup": backup, "saves": before, "version": d.version(), "app": app, "apk": apk, "installed": [], "made": [], "rescued": []})
+        self.note({"backup": backup, "saves": before, "version": d.version(), "app": app, "apk": apk, "installed": [], "made": [], "rescued": [], "in_lease": self.in_lease})
         self.copy("old")
         self.copy("new")
         self.nobody_plays()
-        d.sh(f"cd {f} && [ -d user ] && [ ! -e {OWNER} ] && [ ! -e user/{MARK} ] && mv user {OWNER} && [ ! -e user ] && mv {COPY}-old user")
+        lease = f"[ {'' if self.in_lease else '! '}-e {LEASE} ]"       # in the same command as the renames
+        d.sh(f"cd {f} && {lease} && [ -d user ] && [ ! -e {OWNER} ] && [ ! -e user/{MARK} ] && mv user {OWNER} && [ ! -e user ] && mv {COPY}-old user")
         if self.hashes(OWNER) != before:
             raise Refused("the saves changed while they were copied: somebody played. No test was started")
         return before or {}
@@ -318,9 +341,11 @@ class Saves:
         """Puts one side's copy in place, with the owner's saves as they are now. Returns the saves that somebody may have played on the copy meanwhile (after
         a lost connection): they are safe on this computer. Safe to repeat."""
         d, f, rescued = self.device, self.device.files, []
-        self.nobody_plays()
-        if LEASE in d.names() and not self.in_lease:
+        if self.in_lease:
+            self.lease_holds()
+        elif LEASE in d.names():
             raise Refused(f"another script took the device: there is a folder \"{LEASE}\" now")
+        self.nobody_plays()
         owners, now = self.hashes(OWNER), self.side()
         if now == "":
             raise Refused(f"{f}/user is not the test's copy any more. Nothing was started")
@@ -344,6 +369,8 @@ class Saves:
 
     def install(self, apk):
         """Notes first which app this is: only an app from a test is replaced by the owner's afterwards, never one that the owner installed since."""
+        if self.in_lease:
+            self.lease_holds()
         self.note(installed=sorted({*self.read()["installed"], file_hash(apk)}))
         self.device.install(apk)
 
@@ -358,6 +385,12 @@ class Saves:
         side = self.side()
         if not pending and OWNER not in names and not mine and not side:
             return []
+        in_lease = bool(pending and pending.get("in_lease"))
+        if in_lease and (LEASE not in names or OWNER in names and side == ""):
+            return self.after_the_lease(pending, side, [n for n in [OWNER, *mine] if n in names])
+        if LEASE in names and not in_lease:
+            raise Refused(f"another script took the device during the test: {f} has a folder \"{LEASE}\". Nothing was changed, and the owner's saves are complete in \"{OWNER}\" "
+                          "or \"user\". Let the other script finish first")
         self.nobody_plays()
         if "env.txt" in names:
             d.sh(f"rm -f {f}/env.txt")
@@ -392,7 +425,7 @@ class Saves:
         told += [f"a test broke off, and the saves in its copy changed: by the test itself, or because somebody played on it since. They are safe here: {r}. In the app are the saves from before the test"
                  for r in rescued]
         if pending:
-            told += self.put_app_back(pending)
+            told += self.put_app_back(pending, in_lease, OWNER in names)
             back = d.app()[1] == pending["app"]
             os.remove(self.pending)         # after the last command for the device: what was told until here is not lost
             if back and os.path.exists(pending["apk"]):
@@ -401,9 +434,29 @@ class Saves:
             told.append("the test that broke off was started on another computer: if the app should be another version, install it again")
         return told
 
-    def put_app_back(self, pending):
+    def after_the_lease(self, pending, side, left):
+        """The other script gave the device back in the middle of a test, or to another test: "user", the app and a running game belong to somebody else now. Only
+        what this test left beside them goes away. That is all copies: the owner's folder was never in this test's hands."""
+        f = self.device.files
+        if side != "":
+            raise Refused(f"the lease is over, but {f} has " + ("only a copy from the test as \"user\"" if side else "no \"user\"") + f" and no \"{LEASE}\". Nothing was changed. "
+                          f"The other script has backups of the owner's saves, and the ones of its copy are here: {pending['backup'] or 'there were none'}")
+        before, rescued = pending["saves"], pending["rescued"]
+        if before and tree(pending["backup"]) != before:
+            raise Refused(f"the backup {pending['backup']} is damaged. Nothing was changed")
+        for name in left:
+            self.discard(name, before, rescued)
+        os.remove(self.pending)
+        return [f"the lease is over since the middle of the test. \"user\" and the installed app were not touched. The app from before the test, if it is missed: {pending['apk']}",
+                *(f"the saves in the test's copy changed, by the test itself or because somebody played on it. They are safe here: {r}" for r in rescued)]
+
+    def put_app_back(self, pending, in_lease=False, same_lease=True):
         d, apk = self.device, pending["apk"]
         installed = d.app()[1]
+        if in_lease and installed != pending["app"]:
+            if not same_lease:      # "user" was put back in an earlier try: the lease of now can be another one
+                return ["the app was not put back: the other script does that at the end of its lease"]
+            self.lease_holds()
         if installed != pending["app"] and installed not in pending["installed"]:
             return [f"the app on the device is not the one from before the test ({pending['version'][1]}) and not from the test: somebody installed it since, and it stays"]
         if not os.path.exists(apk) or file_hash(apk) != pending["app"]:

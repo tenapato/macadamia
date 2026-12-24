@@ -29,6 +29,8 @@ class Game:
                 self.env[name[:-1]] = f"{self.env.get(name[:-1], '')} {value}".strip()
             else:
                 self.env[name] = value
+        # In front of everything that writes or deletes in "user", in the same command: never in the owner's own folder.
+        self.on_a_copy = f"{{ [ -e {device.files}/user/{MARK} ] || {{ echo 'the folder user is not a test'\\''s copy' >&2; false; }}; }}"
         os.makedirs(folder, exist_ok=True)
 
     # ---- the start, the end ---------------------------------------------------------------------------
@@ -38,12 +40,13 @@ class Game:
         env = dict(self.env)
         if nointro:
             env["SOTC_CVARS"] += " nointro"
-        d.write("env.txt", "".join(f"{k}={v}\n" for k, v in env.items()))
+        d.stop_game()
         # Nothing of an earlier run may be taken for this one.
-        d.sh(f"am force-stop {APP} && rm -f {f}/user/last_run.log {f}/user/thor-test-shot {f}/m0-report.txt {f}/user/gpu/screenshots/*.png")
+        d.sh(f"{self.on_a_copy} && rm -f {f}/user/last_run.log {f}/user/thor-test-shot {f}/m0-report.txt {f}/user/gpu/screenshots/*.png")
+        d.write("env.txt", "".join(f"{k}={v}\n" for k, v in env.items()))
         self.since = d.sh("date '+%m-%d %H:%M:%S.000'")
         self.begin, self.pid, saves.pid = time.time(), None, "?"
-        d.sh(f"[ -e {f}/user/{MARK} ] && am start -n {APP}/.HomeActivity --ez play true")      # never on the owner's own folder
+        d.sh(f"{self.on_a_copy} && am start -n {APP}/.HomeActivity --ez play true")
         while not self.pid:
             if time.time() - self.begin > 20:
                 raise Stopped("the game's process did not start")
@@ -89,7 +92,8 @@ class Game:
                               ("logcat.txt", (f"{since} --pid={self.pid}; " if self.pid else "") + f"{since} -s DEBUG libc lowmemorykiller")):      # not what other apps wrote
             with open(f"{self.folder}/{name}", "wb") as f:
                 f.write(d.adb("exec-out", f"( {command} ) 2>/dev/null", binary=True))
-        d.sh(f"am force-stop {APP} && rm -f {d.files}/env.txt")
+        d.stop_game()
+        d.sh(f"rm -f {d.files}/env.txt")
         return why
 
     # ---- touch ----------------------------------------------------------------------------------------
@@ -107,9 +111,9 @@ class Game:
     def shot(self, name):
         """Saves the game's own picture, without the app's bar and buttons on it."""
         d, there = self.d, f"{self.d.files}/user/gpu/screenshots"
-        d.sh(f"rm -f {there}/*.png")
+        d.sh(f"{self.on_a_copy} && rm -f {there}/*.png")
         before = d.names("user/gpu/screenshots")        # one that was still being written: not the new one
-        d.sh(f"touch {d.files}/user/thor-test-shot")
+        d.sh(f"{self.on_a_copy} && touch {d.files}/user/thor-test-shot")
         end, size = time.time() + 15, None
         while time.time() < end:
             new = sorted(n for n in d.names("user/gpu/screenshots") - before if n.endswith(".png"))
