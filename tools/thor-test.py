@@ -82,6 +82,18 @@ def compare(job):
     return picture.empty(new), [picture.difference(o, new) for o in olds]
 
 
+def report_folder():
+    """A new folder named after the time. Two tests can start in the same second (one that ends at once, or our own tests)."""
+    first = f"{ROOT}/build/thor-test/{time.strftime('%Y%m%d-%H%M%S')}"
+    for folder in (first, *(f"{first}-{i}" for i in range(2, 100))):
+        try:
+            os.makedirs(folder)
+            return folder
+        except FileExistsError:
+            pass
+    raise OSError(f"there are too many folders like {first}")
+
+
 def judge(folder, runs, pool, left_out=()):
     """The sections with their pictures compared and their speeds, and what needs a look."""
     sections, bad, shots = [], [], {}
@@ -280,7 +292,6 @@ def main():
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     device, runs, problem, begin = Device(), None, None, time.time()
-    folder = f"{ROOT}/build/thor-test/{time.strftime('%Y%m%d-%H%M%S')}"
     try:
         device.adb("get-state")
         saves = Saves(device, say=say, in_lease=args.in_lease)
@@ -296,7 +307,7 @@ def main():
             return 0
         sides, about, serial = prepare(device, args), device_identity(device), device.adb("get-serialno")
         say(f"old: {sides['old']['title']}, new: {sides['new']['title']}")
-        os.makedirs(folder)
+        folder = report_folder()
         try:
             about["save_files"] = len(saves.set_aside())
             say(f"the owner's {about['save_files']} files of saves are backed up and out of the way")
