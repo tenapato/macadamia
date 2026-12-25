@@ -14,6 +14,8 @@ Macadamia aims to be a general, open-source PS4 recompiler. One Android app will
 
 [Releases](https://github.com/tenapato/macadamia/releases) has the app (APK) and, for developers, the recompiler alone (zip). [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
+The source came first: when that page is still empty, the first public app has not been released yet.
+
 The app needs a 64-bit ARM device with Android 12 or later and Vulkan 1.3. The app brings its own graphics driver ([Macadamia Turnip](https://github.com/tenapato/macadamia-turnip), for Adreno 7xx): the Thor's built-in driver cannot build the renderer's shaders.
 
 The app opens on a library of your games. To add one, tap **Add game** and pick the PKG of your own dump: the app unpacks it into its folder, and you can leave the app while it works. Packages straight from the store are encrypted and cannot be opened. You can also copy an unpacked folder with `eboot.bin` to `Android/data/io.github.tenapato.macadamia/files/game/CUSA08809` (or `CUSA08034`). Uninstalling the app deletes the games and the saves in it, but not your PKG. To keep the saves, use **Save a copy** on the game's page first, and **Restore** after installing the app again.

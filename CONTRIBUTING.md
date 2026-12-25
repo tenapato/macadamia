@@ -1,5 +1,16 @@
 # Working on Macadamia
 
+## From outside the project
+
+Bug reports, ideas and pull requests are welcome.
+
+- **A bug:** open an issue. Say which device, Android version, Macadamia version and game version (for example CUSA08809 1.00) you have, and what you did. The app can save a report (README.md, Releases): look at what is in it before you attach it.
+- **A change:** fork the repo and open a pull request into `main`. For something big, open an issue first. Leave `VERSION` and `CHANGELOG.md` alone: the maintainer does those.
+- **What happens then:** only the maintainer merges. Your change is built, tested on a device and merged in the maintainer's working copy, and comes to `main` here with the next update. Your commits keep your name. The pull request itself is then closed, not marked as merged.
+- **Never attach or commit** game files, firmware, keys, code or shaders from a game, or code whose licence does not fit GPL-3.0-or-later.
+
+The rest of this page describes how the maintainer works.
+
 `main` is what players get. Every merge that changes the app publishes a new version, without anybody running a script. So nobody works on `main` directly.
 
 ## A change, step by step
