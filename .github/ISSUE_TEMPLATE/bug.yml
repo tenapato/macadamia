@@ -1,0 +1,33 @@
+name: Something does not work
+description: A crash, a wrong picture, missing sound, a game that does not start
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you do before?
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: AYN Thor, Android 13
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Macadamia version
+      description: At the top of Settings
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and its version
+      placeholder: CUSA08809, 1.00
+  - type: textarea
+    id: more
+    attributes:
+      label: Report or pictures
+      description: Look at what is in a report before you attach it. Never attach game files or keys.
