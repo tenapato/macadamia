@@ -250,6 +250,12 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.command("--restore")[0], 0)
         self.w.check_owners_back(broken=True)
 
+    def test_two_in_the_same_second(self):
+        with mock.patch.object(thor_test.time, "strftime", lambda *_: "20260101-120000"):
+            for number in (1, 2, 3):
+                self.assertEqual(self.command("installed", "--quick")[0], 1)
+                self.assertEqual(len(self.reports()), 3 * number)       # each has a report of its own
+
     def test_no_test_right_after_a_rescue(self):
         self.w.open().set_aside()
         self.w.play("hours on the train")
